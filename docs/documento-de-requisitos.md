@@ -3,7 +3,7 @@
 **Grupo:** Fornecimento e Produtos
 **Sistema:** Portal B2B Distribuído (disciplina de Sistemas Distribuídos)
 **Integrantes:** Daniel Carvalho Coutinho, Davi Coelho de Alvarenga, Gabriel Vicentte dos Santos Ferreira, Rafael de Castro Noleto
-**Versão:** 0.14 (rascunho para revisão interna)
+**Versão:** 0.15 (rascunho para revisão interna)
 **Data:** 26/10/2026
 
 > Itens com status **Pendente** ou **Proposto** ainda podem mudar. O Grupo de Teste (QA) deve testar apenas itens com status **Confirmado** até a versão 1.0 deste documento.
@@ -69,6 +69,7 @@ Os itens abaixo pertencem a outros grupos. Este documento descreve apenas a inte
 | F17 | Resposta do grupo de Mercado, Negociação/Leilão e Pedidos na issue #1, em 19/11/2026, e o repositório `brunnoalexcson/portal-b2b-mercado-negociacao-pedidos` (commit `8091833`, ESP-PED-001 v2.1): `fornecimentoId` em `pedido_criado` e em todo `pedido_atualizado`; status `CANCELADO` (libera a reserva) e `VENDA_CONCLUIDA` (dá baixa), com `VENDA_CONCLUIDA` uma única vez por pedido, no fechamento da negociação; `compradorId` nulo na criação do pedido; aceite do evento `reserva_estoque_recusada` |
 | F18 | Issue #44, aberta pelo grupo de Mercado (Brunno Alexcson) em 25/11/2026, e a ESP-MRC-001 do repositório `brunnoalexcson/portal-b2b-mercado-negociacao-pedidos` (commit `2b3fdcf`, §7.3 e decisão DG-47): o `mercado-service` consome `produto_cadastrado`, `produto_atualizado`, `fornecimento_criado`, `fornecimento_atualizado` e `estoque_atualizado`, e não consome `produto_excluido` |
 | F19 | Respostas do professor às perguntas 1 a 4 da seção 6 do Status Report 01, repassadas pelo grupo em 26/11/2026: (1) a oferta com preço zero e quantidade maior que zero não aparece na vitrine; (2) não é só a empresa que cadastrou que pode alterar ou excluir o produto: qualquer empresa pode, com o cuidado de não prejudicar outra empresa; (3) a lista de categorias pode ser definida pelo grupo; (4) o administrador da empresa (`TENANT_ADMIN`) administra a própria empresa e tem controle sobre tudo dela |
+| F20 | Resposta do grupo de Compra e Demanda ao contrato de eventos v2.6, recebida em 29/11/2026: contrato aprovado; o `demanda-service` consome `produto_cadastrado` e `produto_excluido` na v1 e, opcionalmente, `produto_atualizado`; não consome `fornecimento_criado`, `fornecimento_atualizado` nem `estoque_atualizado` |
 
 Quando F8 divergir de uma orientação do professor (F2, F3, F6, F7), vale a do professor, e a divergência é registrada como pendência para alinhamento com o grupo de Infraestrutura. Quando os próprios arquivos de F8 divergirem entre si, vale o que está implementado (script de tópicos, script do banco e código), e a divergência também é registrada.
 
@@ -131,7 +132,7 @@ Uma mesma empresa pode ter os perfis de fornecedor, comprador e transportadora a
 | Gateway (grupo de Infraestrutura) | Gateway Nginx na porta 8080: rotas `/api/v1/produtos` e `/api/v1/fornecimentos`, limite de 100 requisições por segundo por IP e repasse do cabeçalho `X-Correlation-Id` (F8). A validação do token é feita em cada serviço, não no gateway (F8, `services/common/auth.py`) | Confirmado |
 | Mercado, Negociação/Leilão e Pedidos (`pedidos-service`) | Eventos `pedido_criado` e `pedido_atualizado` com identificação do fornecimento, quantidade e situação (criado, cancelado, venda concluída). O pedido é criado na abertura do leilão ou da negociação, antes do fechamento, e é ele que reserva o estoque; no leilão, o solicitante é o Mercado, e o comprador só é definido quando o leilão fecha (F14). Por isso o `compradorId` pode vir vazio no `pedido_criado` | Confirmado o momento (F14) e o contrato do evento (F17) |
 | Mercado (`mercado-service`) | Consome `produto_cadastrado`, `produto_atualizado`, `fornecimento_criado`, `fornecimento_atualizado` e `estoque_atualizado` (F8, `CONTRACTS.md`; F18; contrato de eventos v2.5). Não consome `produto_excluido`: as demandas de produto excluído são canceladas pelo grupo de Compra e Demanda (F18, DG-47) | Confirmado |
-| Compra e Demanda (`demanda-service`) | Consome `produto_cadastrado` (F8, `CONTRACTS.md`) | Confirmado |
+| Compra e Demanda (`demanda-service`) | Consome `produto_cadastrado` e `produto_excluido` (desativa o produto na cópia local e cancela as demandas dele) e, opcionalmente, `produto_atualizado`. Não consome `estoque_atualizado` (F8, `CONTRACTS.md`; F20) | Confirmado |
 | Logística/Transporte (`logistica-service`) | Precisa do tipo de transporte do produto para escolher as transportadoras (F6, 10:33; F7, 24:56). Recebe o tipo de transporte, o peso da carga (`pesoKg`) e a origem pelo `pedido_criado`, que o grupo de Pedidos preenche a partir do produto e do fornecimento; não consome `produto_cadastrado`. Plano B, se Pedidos não incluir os campos: consumir `produto_cadastrado` e `produto_atualizado` e guardar cópia local (F11) | Confirmado (depende do grupo de Pedidos aceitar os campos) |
 | Banco de Dados | Banco único PostgreSQL 16 `portal_b2b` com um schema por serviço (`produtos` e `fornecimentos`). DDL feito pelo grupo de Banco de Dados com o usuário `portal_ddl`. Os serviços usam os usuários `svc_produtos` e `svc_fornecimentos`, só com DML no próprio schema (F8) | Confirmado (ajuste no DDL: P-28; permissões: P-32) |
 | Infraestrutura | Cluster Redpanda (compatível com Kafka) na porta 19092, tópicos e DLTs criados pelo script do kit, Schema Registry embutido na porta 18081, Prometheus, Grafana, Loki e Jaeger (F8) | Confirmado |
@@ -468,8 +469,8 @@ Os tópicos, as chaves e os consumidores abaixo seguem o catálogo do kit de inf
 | Tópico | Serviço | Papel | Chave (`aggregateId`) | Outros consumidores (F8, F17, F18) | Status |
 |---|---|---|---|---|---|
 | `produto_cadastrado` | Produtos | Publica | `produtoId` | Fornecimentos, Demanda, Mercado, Pedidos | Confirmado |
-| `produto_atualizado` | Produtos | Publica | `produtoId` | Fornecimentos, Mercado, Pedidos | Confirmado no contrato v2.5; tópico a criar no kit (K14) |
-| `produto_excluido` | Produtos | Publica | `produtoId` | Fornecimentos (o Mercado não consome: F18, DG-47) | Confirmado no contrato v2.5; tópico a criar no kit (K14) |
+| `produto_atualizado` | Produtos | Publica | `produtoId` | Fornecimentos, Mercado, Pedidos, Demanda (opcional) | Confirmado no contrato v2.5; tópico a criar no kit (K14) |
+| `produto_excluido` | Produtos | Publica | `produtoId` | Fornecimentos, Demanda (F20); o Mercado não consome (F18, DG-47) | Confirmado no contrato v2.5; tópico a criar no kit (K14) |
 | `fornecimento_criado` | Produtos | Consome (marca o produto como movimentado) | `fornecimentoId` | | Confirmado |
 | `produto_cadastrado` | Fornecimentos | Consome | `produtoId` | | Confirmado |
 | `produto_atualizado` e `produto_excluido` | Fornecimentos | Consome (cópia local dos produtos) | `produtoId` | | Confirmado |
@@ -608,3 +609,4 @@ Pendências resolvidas continuam na tabela, marcadas, para manter o histórico. 
 | 0.12 | 19/11/2026 | Resposta do grupo de Mercado, Negociação/Leilão e Pedidos (F17): P-02 resolvida, salvo o item (c); P-16 resolvida, salvo a criação do tópico; RF-14, RF-19, RF-20, RNF-14, RN-11 e UC-03 atualizados |
 | 0.13 | 25/11/2026 | Pedido do grupo de Mercado (F18, issue #44): consumidores do Mercado atualizados no módulo e na tabela de tópicos, que passa a ter `produto_atualizado`, `produto_excluido`, `fornecimento_atualizado` e `reserva_estoque_recusada` e o consumo de eventos entre os nossos dois serviços. P-26 resolvida, salvo a criação dos tópicos; RF-07, RF-08 e RF-16 atualizados |
 | 0.14 | 26/11/2026 | Respostas do professor às perguntas do Status Report 01 (F19): RN-16 atualizada; RN-17 e RN-18 novas; P-07, P-10 e P-21 resolvidas |
+| 0.15 | 29/11/2026 | Resposta do grupo de Compra e Demanda (F20): consumidores da Demanda no módulo e na tabela de tópicos |

@@ -1,8 +1,8 @@
 # Contrato de Eventos
 
 **Grupo:** Fornecimento e Produtos (`produtos-service` e `fornecimentos-service`)
-**Versão:** 2.6 (proposta para revisão dos grupos que integram com a gente)
-**Data:** 26/11/2026 (versão 1.0: 26/10/2026)
+**Versão:** 2.7 (proposta para revisão dos grupos que integram com a gente)
+**Data:** 29/11/2026 (versão 1.0: 26/10/2026)
 
 Este documento define o conteúdo dos eventos que o grupo publica e o que o grupo precisa receber dos eventos que consome. Ele complementa o catálogo do kit de infraestrutura (`CONTRACTS.md`, commit `630515c`), que define tópicos, chaves e envelope, mas não o `payload`.
 
@@ -72,7 +72,7 @@ Cada evento tem um JSON Schema em [`contratos/schemas/`](contratos/schemas/) e u
 
 ### 2.2 `produto_atualizado` e `produto_excluido`
 
-- **Produtor:** `produtos-service`. **Chave:** `produtoId`. **Consumidores:** `fornecimentos-service` (cópia local) consome os dois. `mercado-service` (ESP-MRC-001, INT-MRC-05) e `pedidos-service` (issue #1) consomem só o `produto_atualizado`; o Mercado declarou que não consome o `produto_excluido`. `demanda-service`, se quiser manter cópia.
+- **Produtor:** `produtos-service`. **Chave:** `produtoId`. **Consumidores:** `fornecimentos-service` (cópia local) consome os dois. `mercado-service` (ESP-MRC-001, INT-MRC-05) e `pedidos-service` (issue #1) consomem só o `produto_atualizado`; o Mercado declarou que não consome o `produto_excluido`. `demanda-service` consome o `produto_excluido` (desativa o produto na cópia local e cancela as demandas dele) e, opcionalmente, o `produto_atualizado` (resposta de Compra e Demanda, 29/11/2026).
 - **Quando:** a empresa que cadastrou o produto o altera ou exclui. Só é permitido enquanto o produto não tem movimentação, isto é, nenhum fornecimento (resposta do professor). Mudança de especificação de produto com movimentação é um produto novo.
 - **Tópicos:** o kit ainda não tem esses tópicos (P-26). O Redpanda do kit, em modo `dev-container`, os cria na primeira publicação com 1 partição; a criação com 3 partições foi pedida à Infraestrutura.
 
@@ -116,7 +116,7 @@ Na versão 1.0 deste contrato, `origem` era texto livre. A mudança para objeto 
 
 ### 2.4 `estoque_atualizado`
 
-- **Produtor:** `fornecimentos-service`. **Chave:** `fornecimentoId`. **Consumidores:** `mercado-service` (kit) e `pedidos-service` (confirma a reserva pelo `RESERVA` com o `pedidoId`; issue #1).
+- **Produtor:** `fornecimentos-service`. **Chave:** `fornecimentoId`. **Consumidores:** `mercado-service` (kit) e `pedidos-service` (confirma a reserva pelo `RESERVA` com o `pedidoId`; issue #1). O `demanda-service` não consome na v1 (resposta de Compra e Demanda, 29/11/2026).
 - **Quando:** sempre que o estoque de um fornecimento muda (RF-15).
 - **Schema:** [`estoque_atualizado.schema.json`](contratos/schemas/estoque_atualizado.schema.json)
 
@@ -272,7 +272,8 @@ Depois de 3 tentativas com espera de 1, 2 e 4 segundos, a mensagem vai para `pro
 | Mercado, Negociação/Leilão e Pedidos | Respondido em 19/11/2026 (issue #1, ESP-PED-001 v2.1): `fornecimentoId` em `pedido_criado` e `pedido_atualizado`, status `CANCELADO` e `VENDA_CONCLUIDA`, aceite de `reserva_estoque_recusada`, e cópia de `tipoTransporte`, `pesoUnitarioKg` e `origem` com cálculo do `pesoKg` para a Logística |
 | Infraestrutura | Criar, com 3 partições, os tópicos `produto_atualizado`, `produto_excluido`, `fornecimento_atualizado` e `reserva_estoque_recusada`, ou combinar alternativa. Incluir o `fornecimentos-service` como consumidor de `pedido_criado`, `pedido_atualizado`, `produto_atualizado` e `produto_excluido`, e o `produtos-service` como consumidor de `fornecimento_criado`, no `CONTRACTS.md` |
 | Autenticação | Respondido em 09/11 e 10/11/2026 (issue #2) e em 18/11/2026 (issues #28, #29 e #31): conteúdo de `empresa_cadastrada`, no envelope do kit desde o commit `b0dfaa7` (seção 3.4). Escopos de cadastro de produto (`SUPPLIER` e `BUYER`) corrigidos por eles em 19/11/2026 (issue #27). Em aberto: padrão único dos campos de erro (P-34) e administrador da plataforma (P-07) |
-| Compra e Demanda, Mercado | Revisar os campos de `produto_cadastrado`, `produto_atualizado`, `produto_excluido`, `fornecimento_criado`, `fornecimento_atualizado` e `estoque_atualizado`. A categoria passou a ser lista fixa |
+| Compra e Demanda | Respondido em 29/11/2026: contrato v2.6 aprovado. Consome `produto_cadastrado` e `produto_excluido` na v1 e, opcionalmente, `produto_atualizado`; não consome `fornecimento_criado`, `fornecimento_atualizado` nem `estoque_atualizado`. Ignora `tipoTransporte`, `pesoUnitarioKg` e os campos de autoria |
+| Mercado | Respondido em 25/11/2026 (issue #44): consome `produto_cadastrado`, `produto_atualizado`, `fornecimento_criado`, `fornecimento_atualizado` e `estoque_atualizado` |
 | Logística/Transporte | Respondido em 10/11/2026: listas confirmadas (P-06), tipo de transporte pelo `pedido_criado` (P-27), origem em cidade e UF (P-05) e peso unitário opcional atendidos na versão 1.1 |
 
 ---
@@ -292,3 +293,4 @@ Depois de 3 tentativas com espera de 1, 2 e 4 segundos, a mensagem vai para `pro
 | 2.4 | 19/11/2026 | Resposta do grupo de Pedidos (issue #1): `CANCELADO`, `VENDA_CONCLUIDA` e `reserva_estoque_recusada` deixam de ser proposta; regras de repetição e de ordem de chegada do `pedido_atualizado` explicitadas; `pedidoId` dos exemplos em UUID, como o `pedidos-service` gera, e `compradorId` nulo no exemplo de `pedido_criado`. Nenhum schema muda |
 | 2.5 | 23/11/2026 | Consumidores atualizados a partir das especificações do grupo de Mercado, Negociação/Leilão e Pedidos: `pedidos-service` consome `produto_cadastrado`, `produto_atualizado`, `fornecimento_criado`, `estoque_atualizado` e `reserva_estoque_recusada`; `mercado-service` confirmado em `fornecimento_atualizado` e `produto_atualizado`; a Negociação/Leilão não consome os nossos eventos. Uso do `grupoId` na v1: nenhum (DG-54 do Mercado). Nenhum schema muda |
 | 2.6 | 26/11/2026 | Instantes dos eventos com milissegundos (seção 1). No teste no kit com o `mercado-service`, a liberação de uma reserva, a reposição e a mudança de preço publicadas no mesmo segundo chegaram com o mesmo instante, e o Mercado, que só aplica instante maior que o último, ficou com o estoque antigo (100 em vez de 120). Corrigido nos dois serviços (ESP-PRD-001 2.4, ESP-FRN-001 2.3). Nenhum schema muda |
+| 2.7 | 29/11/2026 | Resposta do grupo de Compra e Demanda: contrato v2.6 aprovado; `demanda-service` consome `produto_excluido` e, opcionalmente, `produto_atualizado`, e não consome `estoque_atualizado` (seções 2.2, 2.4 e 5). Nenhum schema muda |
