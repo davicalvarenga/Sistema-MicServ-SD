@@ -2,7 +2,7 @@
 
 **Grupo:** Fornecimento e Produtos
 **Integrantes:** Daniel Carvalho Coutinho, Davi Coelho de Alvarenga, Gabriel Vicentte dos Santos Ferreira, Rafael de Castro Noleto
-**Situação em:** 27/11/2026
+**Situação em:** 29/11/2026
 **Repositório:** [`davicalvarenga/Sistema-MicServ-SD`](https://github.com/davicalvarenga/Sistema-MicServ-SD)
 
 ---
@@ -21,10 +21,10 @@
 
 | Entrega | Versão | Onde está |
 |---|---|---|
-| Documento de Requisitos | 0.14 | [`docs/documento-de-requisitos.md`](../documento-de-requisitos.md) |
+| Documento de Requisitos | 0.15 | [`docs/documento-de-requisitos.md`](../documento-de-requisitos.md) |
 | Relatório Técnico (arquitetura e decisões) | 0.14 | [`docs/relatorio-tecnico.md`](../relatorio-tecnico.md) |
-| Contrato de eventos, com JSON Schema e exemplo de cada evento | 2.6 | [`docs/contrato-eventos.md`](../contrato-eventos.md) e [`docs/contratos/`](../contratos/) |
-| Especificação do `produtos-service` | 2.5 | [`docs/especificacoes/ESP-PRD-001_Produtos.md`](../especificacoes/ESP-PRD-001_Produtos.md) |
+| Contrato de eventos, com JSON Schema e exemplo de cada evento | 2.7 | [`docs/contrato-eventos.md`](../contrato-eventos.md) e [`docs/contratos/`](../contratos/) |
+| Especificação do `produtos-service` | 2.6 | [`docs/especificacoes/ESP-PRD-001_Produtos.md`](../especificacoes/ESP-PRD-001_Produtos.md) |
 | Especificação do `fornecimentos-service` | 2.4 | [`docs/especificacoes/ESP-FRN-001_Fornecimentos.md`](../especificacoes/ESP-FRN-001_Fornecimentos.md) |
 | Proposta de DDL dos nossos schemas no banco do kit | 1.4 | [`docs/banco/`](../banco/README.md) |
 | `produtos-service` e `fornecimentos-service` | 2.1 | [`servicos/`](../../servicos/) |
@@ -73,7 +73,7 @@
 |---|---|---|---|
 | Infraestrutura | Corrigir o banco do kit, que não sobe (K12); criar 4 tópicos que faltam (K14); script de tópicos (K15). A rota do JWKS (K13) foi criada em 23/11 | Hoje rodamos o kit com contornos documentados | #12 |
 | Mercado, Negociação/Leilão e Pedidos | Respondido em 19/11. Falta o teste conjunto no kit | Contrato validado só com os exemplos; o comportamento real aparece no teste | #1 |
-| Compra e Demanda | Revisar os eventos de catálogo e estoque da versão 2.0 | Possível divergência na integração | #21 |
+| Compra e Demanda | Respondido em 29/11: contrato v2.6 aprovado. Falta só a Infraestrutura criar os tópicos `produto_atualizado` e `produto_excluido` | Sem os tópicos, a Demanda não recebe exclusões | #21 |
 | UX/UI | O protótipo usa valores fora do contrato (tipo de transporte, origem em texto, categoria "Grãos") | As telas não vão funcionar com a nossa API sem ajuste | #22 |
 | Autenticação | Padrão único para o corpo de erro (`code` ou `codigo`) | Front-end e testes tratam dois formatos | #30 |
 | Grupo de Teste | Atualizar os casos para a versão 2.0 | Casos antigos vão falhar (ex.: preço zero agora é aceito) | #25 |
