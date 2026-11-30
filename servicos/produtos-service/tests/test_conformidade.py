@@ -235,8 +235,12 @@ def test_CA22(amb):
     cadastrar(amb)
     amb.cliente.get(f"{URL}/PROD-INEXISTENTE", headers=auth("BUYER"))
     texto = amb.cliente.get("/metrics").text
-    assert 'http_requests_total{service="produtos-service",status="201"} 2' in texto
-    assert 'http_requests_total{service="produtos-service",status="404"} 1' in texto
+    assert 'http_requests_total{service="produtos-service",method="POST",path="/api/v1/produtos",status_code="201"} 2' in texto
+    assert 'http_requests_total{service="produtos-service",method="GET",path="/api/v1/produtos/{produto_id}",status_code="404"} 1' in texto
+    assert 'http_request_duration_seconds_bucket{service="produtos-service",method="POST",path="/api/v1/produtos",le="+Inf"} 2' in texto
+    assert 'http_request_duration_seconds_count{service="produtos-service",method="GET",path="/api/v1/produtos/{produto_id}"} 1' in texto
+    assert 'http_request_duration_seconds_sum{service="produtos-service",method="POST",path="/api/v1/produtos"}' in texto
+    assert "PROD-INEXISTENTE" not in texto
 
 
 # Requisitos não funcionais

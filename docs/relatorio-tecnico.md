@@ -3,8 +3,8 @@
 **Grupo:** Fornecimento e Produtos
 **Sistema:** Portal B2B Distribuído (disciplina de Sistemas Distribuídos)
 **Integrantes:** Daniel Carvalho Coutinho, Davi Coelho de Alvarenga, Gabriel Vicentte dos Santos Ferreira, Rafael de Castro Noleto
-**Versão:** 0.14 (esboço)
-**Data:** 26/10/2026
+**Versão:** 0.15 (esboço)
+**Data:** 30/11/2026
 
 ---
 
@@ -112,7 +112,7 @@ As responsabilidades, endpoints, eventos e regras de cada serviço estão nas es
 | Cliente Kafka | `aiokafka` | É o cliente usado pela biblioteca comum do kit. Precisa ser incluído no `requirements.txt` dos serviços (seção 3.4) | Proposta |
 | Acesso ao banco | `psycopg2`, com pool de até 5 conexões por instância | Biblioteca comum do kit, RNF-23 | Aceita |
 | Contêineres | Docker | Exigência do professor (aula 2, 21:48) e base do kit | Aceita |
-| Observabilidade | Prometheus, Grafana, Loki e Jaeger | Definido pelo kit | Aceita |
+| Observabilidade | Logs JSON em `stdout` (CloudWatch), `/metrics` Prometheus (ADOT → CloudWatch EMF) e OpenTelemetry OTLP (ADOT → AWS X-Ray) | Definido pelo kit (`docs/GUIA-OBSERVABILIDADE-GRUPOS.md`, RNF-27/31/32) | Aceita (ADR-025) |
 
 ### 3.4 Análise do kit de infraestrutura
 
@@ -345,6 +345,9 @@ Variáveis de ambiente lidas por `servidor.py`:
 | `AUTH_JWKS_URL` | `http://gateway:8080/.well-known/jwks.json` | Chaves públicas do serviço de Autenticação |
 | `JWT_ISSUER`, `JWT_AUDIENCE` | `identity-service`, `b2b-platform` | Emissor (`iss`) e audiência (`aud`) esperados no token |
 | `PORT` | `8102` ou `8103` | Porta HTTP |
+| `OTEL_SERVICE_NAME` | `produtos-service` ou `fornecimentos-service` | Nome do serviço enviado nos traces OTLP (injetado pelo Compose da AWS) |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | vazio (modo local) | Endpoint HTTP OTLP do sidecar ADOT Collector (`http://adot-collector:4318` na AWS); sem ele, degrada graciosamente |
+| `ENVIRONMENT` | `local` | Ambiente de implantação (`integracao` na AWS) nos atributos de recurso do OpenTelemetry |
 
 Cada serviço tem o próprio `Dockerfile` (contexto de build na pasta do serviço, o que evita o problema K4 do kit). Em 11/11/2026, as imagens foram construídas e rodaram no kit com Docker: as quatro instâncias ficaram saudáveis, o teste de fumaça passou nas 13 verificações e o teste de queda do Redpanda confirmou o outbox (seção 11). Em 16/11/2026, com a versão 2.0, o teste de fumaça passou nas 17 verificações atuais em duas rodadas seguidas, incluindo a marcação de movimentação pelo Kafka, a recusa da alteração do produto (409) e a reposição com novo preço. Em 19/11/2026, com a versão 2.1, passou nas 18 verificações em duas rodadas seguidas, incluindo o token de visão de grupo econômico e o `grupoId` no `fornecimento_criado`.
 
@@ -410,6 +413,8 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
 | 021 | Uso do kit como base, com as correções da seção 3.4 | Substituída (seção 14) |
 | 022 | Estoque alterado por eventos de pedido e, para repor ou encerrar, pelo fornecedor | Aceita |
 | 023 | Dados de produto e fornecimento que a Logística precisa: origem em cidade e UF e peso unitário | Aceita |
+| 024 | Convivência com o modelo físico DR-BD-002 do grupo de Banco de Dados (manutenção dos schemas `produtos` e `fornecimentos`) | Aceita (sujeita à decisão do professor) |
+| 025 | Observabilidade na AWS: logs JSON por requisição, métricas Prometheus por rota e tracing OpenTelemetry/X-Ray com `traceparent` no Kafka | Aceita |
 
 ---
 
@@ -622,19 +627,40 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
 - **Evidência na implementação:** `origem_valida` e `UFS` em `servicos/fornecimentos-service/app/main.py`; `_peso_unitario` em `servicos/produtos-service/app/main.py`; colunas e `CHECK` na proposta de DDL v1.2. CA-03, CA-05 e CA-12 (Fornecimentos) e CA-04 e CA-28 (Produtos).
 - **Status:** Aceita
 
+### ADR-024: Convivência com o modelo físico DR-BD-002 do grupo de Banco de Dados
+
+- **Contexto:** em 30/11/2026, o grupo de Banco de Dados publicou o contrato DR-BD-002 v1.0 (repositório `zzMaverick/BDSD`, commit `c07e0e3`), criando um banco único `portal_b2b` com 13 tabelas no schema `public` e marcando o próprio critério de isolamento por domínio (CA-050 / RNF-002) como não atendido (issue #1 aberta pelo QA). O modelo do `public` diverge de regras confirmadas pelo professor e pelos outros grupos: `fornecimento` exige `negociacao_id NOT NULL` (mas a oferta nasce antes da negociação para ir à vitrine), `quantidade_disponivel` é `INT` (precisamos de 2 casas decimais para `KG` e `L`), `categoria_produto` é tabela por UUID (adotamos lista fixa de 8 valores, RN-09), e não existem `origem`/`origem_uf`, `quantidade_reservada`, `peso_unitario_kg`, `movimentado`, `produto_referencia`, `reserva` nem `outbox`.
+- **Decisão:** manter os schemas isolados `produtos` e `fornecimentos` do kit (ADR-003), tendo `docs/banco/01-proposta-ddl-produtos-fornecimentos.sql` como DDL oficial dos dois serviços, alinhado com Logística e Negociação. As tabelas `public.produto`, `public.categoria_produto` e `public.fornecimento` do DR-BD-002 não são usadas pelos nossos serviços.
+- **Verificação empírica (PostgreSQL 16.2, 30/11/2026):** testamos a aplicação do `01_estrutura.sql` do `zzMaverick/BDSD` junto com o `01-init.sql` do kit e o nosso DDL nas duas ordens (kit → BDSD → nosso DDL e kit → nosso DDL → BDSD). Em ambas, as 13 tabelas do `public` coexistem sem conflito com `produtos` (3 tabelas) e `fornecimentos` (6 tabelas), `svc_produtos` e `svc_fornecimentos` recebem `permission denied` ao tentar ler o `public`, e todos os 18 testes de integração com PostgreSQL passaram. Aplicado **no lugar** do `01-init.sql`, o `01_estrutura.sql` derruba os dois serviços porque não cria roles (`portal_ddl`, `svc_*`) nem schemas. Além disso, o `01_estrutura.sql` não é idempotente (falha na segunda execução com `relation "perfil" already exists`).
+- **Alternativas consideradas:** reescrever os dois serviços para usar as tabelas do `public`. Descartada por violar regras do professor (oferta na vitrine, quantidades decimais, reserva de estoque e origem para frete), quebrar o padrão de isolamento adotado pelos demais grupos e pela Infraestrutura, e contrariar a própria issue #1 do QA sobre o CA-050. Caso o professor determine formalmente a adoção do banco único, a migração será reavaliada com toda a turma.
+- **Consequências:** exige coordenação operacional no RDS (ordem: `01-init.sql` → `01_estrutura.sql` uma única vez → `01-proposta-ddl-produtos-fornecimentos.sql` como `portal_ddl`) e confirmação de quem aplicará o nosso DDL no RDS (a Infra registrou na issue #8 que essa execução fica com o grupo de Banco de Dados).
+- **Evidência na implementação:** `docs/banco/01-proposta-ddl-produtos-fornecimentos.sql`; `servicos/produtos-service/adaptadores/postgres.py` e `servicos/fornecimentos-service/adaptadores/postgres.py` (todas as queries qualificadas em `produtos.*` e `fornecimentos.*`).
+- **Status:** Aceita (sujeita à decisão final do professor sobre o CA-050)
+
+### ADR-025: Observabilidade na AWS (logs JSON, Prometheus por rota e OpenTelemetry/X-Ray)
+
+- **Contexto:** em 30/11/2026, a Infraestrutura publicou a stack de observabilidade na AWS (CloudWatch Logs com KMS, Dashboard consolidado e sidecar ADOT Collector coletando `/metrics` para CloudWatch EMF e OTLP para AWS X-Ray) e definiu três ajustes obrigatórios por microsserviço em `docs/GUIA-OBSERVABILIDADE-GRUPOS.md` (RNF-27, RNF-31 e RNF-32).
+- **Decisão:**
+  1. **Logs JSON (`RNF-27` / `RF-15`):** cada requisição HTTP (exceto `/metrics`) registra uma linha JSON em `stdout` com `timestamp`, `level`, `service`, `correlationId` e rota parametrizada, sem cabeçalhos nem corpo; o access log em texto plano do `uvicorn` é desabilitado (`access_log=False`).
+  2. **Métricas Prometheus (`RNF-31`):** `GET /metrics` em `app/http_comum.py` expõe `http_requests_total` (labels `service`, `method`, `path`, `status_code`) e o histograma `http_request_duration_seconds` (`_bucket`, `_sum`, `_count`, labels `service`, `method`, `path`) usando o template da rota (`route.path`) para evitar explosão de cardinalidade, implementado com biblioteca padrão em `app/` para preservar o isolamento de dependências verificado em CA-26 e CA-45.
+  3. **Tracing distribuído (`RNF-32`):** novo adaptador `adaptadores/telemetria.py` configura OpenTelemetry com `AwsXRayIdGenerator`, lê `OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_ENDPOINT` e `ENVIRONMENT` (com degradação graciosa local quando o endpoint não está definido) e instrumenta FastAPI e `requests`. No Kafka (`adaptadores/kafka.py`), `traceparent` é propagado nos **headers da mensagem Kafka** (e aceito também do envelope JSON no consumo como fallback), mantendo o corpo JSON do evento 100% aderente aos schemas com `additionalProperties: false`. O `BarramentoOutbox` (`adaptadores/outbox.py`) preserva o contexto de trace internamente na coluna JSONB do outbox e o remove antes de publicar no Kafka, mantendo a continuidade do Trace ID mesmo com publicação assíncrona.
+- **Consequências:** os dois serviços ficam integrados ao CloudWatch Logs Insights, às métricas EMF do ADOT (`PortalB2B/integracao`) e ao Service Map do AWS X-Ray sem acoplar `app/` a SDKs externos e sem quebrar o contrato de eventos dos outros grupos.
+- **Evidência na implementação:** `app/http_comum.py` (`configurar_http`), `adaptadores/telemetria.py`, `adaptadores/kafka.py`, `adaptadores/outbox.py`, `servidor.py` e `tests/test_observabilidade.py` nos dois serviços; `test_outbox_propaga_traceparent_sem_sujar_envelope` em `servicos/fornecimentos-service/tests/test_postgres.py`.
+- **Status:** Aceita
+
 ---
 
-## 13. Limitações conhecidas e itens não implementados
+## 13. Limitações conhecidas, riscos e itens não implementados
 
-> Atualizado em 18/11/2026.
+> Atualizado em 30/11/2026.
 
 | Item | Motivo | Impacto |
 |---|---|---|
+| Risco de sobrescrita ou ausência de DDL no RDS (DR-BD-002 / issue #8) | Na issue #8 do kit, a Infraestrutura criou os 4 tópicos novos no Redpanda, mas deixou a aplicação de `docs/banco/01-proposta-ddl-produtos-fornecimentos.sql` no RDS sob responsabilidade do grupo de Banco de Dados. Além disso, a Infraestrutura avisou que vai aplicar o `01_estrutura.sql` do `zzMaverick/BDSD` no RDS | Se o `01_estrutura.sql` substituir o `01-init.sql` (apagando roles/schemas) ou se o nosso DDL não for executado no RDS, os serviços na AWS falham ao gravar ou consultar `quantidade_reservada`, `origem_uf`, `peso_unitario_kg`, `movimentado`, `produto_referencia`, `reserva` e `outbox`. Mitigação: ordem coordenada (`01-init.sql` → `01_estrutura.sql` uma vez → nosso DDL como `portal_ddl`), já validada no PostgreSQL 16.2 (ADR-024) |
 | Limpeza da tabela `outbox` | Não implementada: os eventos publicados ficam na tabela | A tabela cresce com o uso. Uma limpeza periódica dos eventos publicados há mais de 7 dias (retenção dos tópicos no kit) fica para depois |
 | Teste no kit fora do CI | Exige Docker com o kit completo; o CI do GitHub roda só os testes com PostgreSQL | O teste de fumaça e o de queda do Redpanda precisam ser repetidos à mão (`servicos/integracao-kit/`) a cada mudança relevante |
-| Kit ainda com defeitos (K12 a K15) | Correções dependem da Infraestrutura | Sem o contorno de teste local, o banco do kit não sobe |
+| Kit ainda com defeitos locais (K12 a K15) | Correções dependem da Infraestrutura | Sem o contorno de teste local, o banco do kit não sobe localmente (na AWS, o RDS funciona sem réplica síncrona local) |
 | Revogação do token só na expiração | A validação é local (ADR-012) e os serviços não consomem `tenant_bloqueado` e `usuario_bloqueado` | Depois de logout ou bloqueio da empresa, o token continua aceito por até 15 minutos. Risco aceito em 18/11/2026 (issue #34). Os tópicos existem no kit desde o commit `90085b3` (23/11/2026); consumir os eventos de bloqueio depende de decisão do grupo |
-| Log de acesso do uvicorn em texto | Formato padrão do uvicorn | As linhas de acesso HTTP não saem em JSON; os registros do serviço e dos adaptadores saem |
 | Oferta criada durante a exclusão do produto | Os dois serviços são separados; a exclusão e o fornecimento podem acontecer no mesmo segundo | Em uma janela de cerca de 1 segundo, a oferta pode ficar sem produto no catálogo. O caso é raro, porque a exclusão só vale para produto cadastrado errado e sem movimentação |
 | Oferta encerrada com reserva | O encerramento zera só o disponível; um pedido cancelado depois devolve a quantidade | A oferta volta a aparecer na vitrine com a quantidade devolvida; o fornecedor pode encerrar de novo (Q-17 da ESP-FRN-001) |
 | Consumo de `empresa_cadastrada` | Não é necessário enquanto o escopo vem no token | Nenhum na versão 1.1 |
@@ -658,7 +684,8 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
 
 - Documento de Requisitos do grupo: [documento-de-requisitos.md](documento-de-requisitos.md)
 - Diagrama "Arquitetura do Portal B2B Distribuído", elaborado pelo professor
-- Kit de integração do grupo de Infraestrutura: https://github.com/Printf-PedroCardoso/portal-b2b-kit-infra (commit `630515c`)
+- Kit de integração do grupo de Infraestrutura: https://github.com/Printf-PedroCardoso/portal-b2b-kit-infra (commit `630515c`; guia de observabilidade `docs/GUIA-OBSERVABILIDADE-GRUPOS.md` e issue #8 em 30/11/2026)
+- Repositório do grupo de Banco de Dados (DR-BD-002 v1.0): https://github.com/zzMaverick/BDSD (commit `c07e0e3`, issue #1 do QA sobre CA-050)
 - Repositório do grupo de Mercado, Negociação/Leilão e Pedidos (ESP-PED-001 v2.1): https://github.com/brunnoalexcson/portal-b2b-mercado-negociacao-pedidos (commit `8091833`)
 - NYGARD, Michael. Documenting Architecture Decisions, 2011: https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions
 - Apache Kafka, documentação oficial: https://kafka.apache.org/documentation/
@@ -693,6 +720,7 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
 | 0.12 | 19/11/2026 | Resposta do grupo de Pedidos (issue #1): ADR-005 aceito; contrato de `pedido_criado` e `pedido_atualizado` confirmado na seção 6; aviso de pedido acima do disponível definido na seção 9 |
 | 0.13 | 24/11/2026 | Kit no commit `90085b3`: rota do JWKS no gateway (K13, seção 3.4) e tópicos `tenant_bloqueado` e `usuario_bloqueado` criados (seção 13) |
 | 0.14 | 26/11/2026 | Respostas do professor (F19 do Documento de Requisitos): perfis por rota na seção 6 e na verificação do token; qualquer empresa altera ou exclui produto sem movimentação; o `TENANT_ADMIN` age pela própria empresa; oferta com preço zero fora da vitrine dos compradores |
+| 0.15 | 30/11/2026 | Novos ADR-024 (convivência validada com o DR-BD-002 do grupo de Banco de Dados e risco operacional no RDS) e ADR-025 (observabilidade AWS: logs JSON por requisição, `/metrics` Prometheus com histograma por rota e OpenTelemetry/X-Ray com `traceparent` no Kafka e outbox). Seções 3.3, 10, 13 e 15 atualizadas |
 | 0.4 | 10/11/2026 | ADR-012 passa a RS256 com JWKS, conforme o grupo de Autenticação (issues #2 e #13). Seção 7 atualizada |
 | 0.3 | 26/10/2026 | Ligação com o Contrato de Eventos e com a proposta de DDL testada. Verificação do ADR-006 por teste de concorrência |
 | 0.2 | 26/10/2026 | Incorporação do kit de infraestrutura: stack, portas, schemas, tópicos, chaves, envelope, padrão de API e segurança. Nova seção 3.4 com a análise do kit (11 pontos, um verificado por teste). ADR-002, 003, 007, 008, 009, 011, 012, 015, 017 e 019 passam a Aceita. Novos ADR-020, 021 e 022 |

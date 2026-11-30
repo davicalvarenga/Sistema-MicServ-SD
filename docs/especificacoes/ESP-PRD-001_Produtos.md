@@ -612,10 +612,11 @@ Cenário: Dependência indisponível
   E GET /health continua respondendo 200
 
 # CA-22
-Cenário: Métricas por código de status
+Cenário: Métricas Prometheus por rota e latência (RNF-31)
   Dado uma aplicação nova
   Quando são feitas 2 requisições do CA-01 (201) e 1 do CA-08 (404)
-  Então GET /metrics responde 200 contendo as linhas http_requests_total{service="produtos-service",status="201"} 2 e http_requests_total{service="produtos-service",status="404"} 1
+  Então GET /metrics responde 200 contendo http_requests_total{service="produtos-service",method="POST",path="/api/v1/produtos",status_code="201"} 2 e http_requests_total{service="produtos-service",method="GET",path="/api/v1/produtos/{produto_id}",status_code="404"} 1
+  E contém o histograma http_request_duration_seconds (_bucket, _sum e _count) usando o template da rota, sem o identificador bruto do recurso
 ```
 
 ### RF-08 — Alterar produto
@@ -898,4 +899,5 @@ Exceções justificadas à regra de um cenário de erro por RF: nenhuma. Atribut
 | 2.3 | 2026-11-25 | Grupo de Fornecimento e Produtos | Consumidores de cada evento na seção 2.2 e no diagrama: o Mercado consome `produto_cadastrado` e `produto_atualizado`, e não o `produto_excluido` (issue #44, ESP-MRC-001 DG-47). Sem mudança de regra, API ou evento. |
 | 2.4 | 2026-11-26 | Grupo de Fornecimento e Produtos | Instante de evento com milissegundos (glossário, §7.4; CA-12, CA-33, CA-34 e exemplo ajustados). Motivo: o Mercado e o Fornecimentos descartam um evento de produto com o mesmo instante do anterior, o que acontecia com duas mudanças no mesmo segundo (teste no kit com o `mercado-service`, 26/11/2026). Mudança compatível: o schema já aceitava frações. |
 | 2.5 | 2026-11-26 | Grupo de Fornecimento e Produtos | Respostas do professor (26/11/2026): qualquer empresa altera ou exclui produto sem movimentação (RN-10; código `PRODUTO_DE_OUTRA_EMPRESA` removido; CA-36 ajustado); `TENANT_ADMIN` cadastra, altera e exclui (RN-01, API-04, API-07, API-08; CA-03 ajustado); CA-41 novo; Q-04 e Q-12 respondidas. **Mudança de comportamento:** respostas que eram 403 passam a 200, 201 ou 204. |
+| 2.6 | 2026-11-30 | Grupo de Fornecimento e Produtos | Observabilidade AWS (`docs/GUIA-OBSERVABILIDADE-GRUPOS.md` do kit, RNF-27/31/32): `GET /metrics` (CA-22) passa a expor `http_requests_total` com labels `service`, `method`, `path` (template da rota) e `status_code`, além do histograma `http_request_duration_seconds`; requisições HTTP passam a emitir log JSON com `correlationId` em `stdout`; camada de adaptadores ganha OpenTelemetry (OTLP → AWS X-Ray) e propagação W3C `traceparent` no Kafka e no outbox. |
 | 2.6 | 2026-11-29 | Grupo de Fornecimento e Produtos | Consumidores da Demanda na seção 2.2 e no diagrama (resposta de Compra e Demanda, 29/11/2026). Sem mudança de regra, API ou evento. |

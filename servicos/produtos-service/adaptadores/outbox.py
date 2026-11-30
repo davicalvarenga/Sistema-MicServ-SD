@@ -27,6 +27,8 @@ import zlib
 
 from psycopg2.extras import Json
 
+from adaptadores.telemetria import extrair_contexto_trace, iniciar_span, injetar_contexto_trace
+
 logger = logging.getLogger(__name__)
 
 SCHEMAS = ("produtos", "fornecimentos")
@@ -47,6 +49,8 @@ class BarramentoOutbox:
         self._thread: threading.Thread | None = None
 
     def publish(self, topic: str, key: str, message: dict) -> None:
+        rastro = injetar_contexto_trace()
+        envelope_gravado = {**message, "_trace": rastro} if rastro else message
         conexao = self._pool.getconn()
         try:
             with conexao, conexao.cursor() as cursor:
@@ -54,7 +58,7 @@ class BarramentoOutbox:
                 cursor.execute(
                     f"INSERT INTO {self._tabela} (event_id, topico, chave, envelope, criado_em) "
                     "VALUES (%s, %s, %s, %s, clock_timestamp()) ON CONFLICT (event_id) DO NOTHING",
-                    (message["eventId"], topic, key, Json(message)),
+                    (message["eventId"], topic, key, Json(envelope_gravado)),
                 )
         finally:
             self._pool.putconn(conexao)
@@ -83,8 +87,16 @@ class BarramentoOutbox:
                 for event_id, topico, chave, envelope in cursor.fetchall():
                     if (topico, chave) in bloqueados:
                         continue
+                    rastro = envelope.get("_trace") if isinstance(envelope, dict) else None
+                    mensagem = (
+                        {k: v for k, v in envelope.items() if k != "_trace"}
+                        if isinstance(envelope, dict) and "_trace" in envelope
+                        else envelope
+                    )
+                    contexto = extrair_contexto_trace(rastro) if isinstance(rastro, dict) else None
                     try:
-                        self._kafka.publish(topico, chave, envelope)
+                        with iniciar_span(f"kafka.publish {topico}", "outbox", context=contexto):
+                            self._kafka.publish(topico, chave, mensagem)
                     except Exception as erro:
                         logger.warning("evento %s continua no outbox (topico %s): %s", event_id, topico, erro)
                         if not self._kafka.disponivel():

@@ -438,8 +438,12 @@ def test_CA39(amb):
     amb.cliente.get(f"{URL}/FORN-X", headers=auth("BUYER"))
     amb.cliente.get(f"{URL}/FORN-X", headers=auth("BUYER"))
     texto = amb.cliente.get("/metrics").text
-    assert 'http_requests_total{service="fornecimentos-service",status="201"} 1' in texto
-    assert 'http_requests_total{service="fornecimentos-service",status="404"} 2' in texto
+    assert 'http_requests_total{service="fornecimentos-service",method="POST",path="/api/v1/fornecimentos",status_code="201"} 1' in texto
+    assert 'http_requests_total{service="fornecimentos-service",method="GET",path="/api/v1/fornecimentos/{fornecimento_id}",status_code="404"} 2' in texto
+    assert 'http_request_duration_seconds_bucket{service="fornecimentos-service",method="POST",path="/api/v1/fornecimentos",le="+Inf"} 1' in texto
+    assert 'http_request_duration_seconds_count{service="fornecimentos-service",method="GET",path="/api/v1/fornecimentos/{fornecimento_id}"} 2' in texto
+    assert 'http_request_duration_seconds_sum{service="fornecimentos-service",method="POST",path="/api/v1/fornecimentos"}' in texto
+    assert "FORN-X" not in texto
 
 
 # Requisitos não funcionais

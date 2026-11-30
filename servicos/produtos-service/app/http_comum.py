@@ -8,6 +8,8 @@ importar a si mesmo e as dependências permitidas.
 
 import json
 import re
+import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Callable, Protocol
@@ -229,14 +231,32 @@ async def corpo_json(request: Request) -> Any:
         raise ErroApi(422, "DADOS_INVALIDOS", "Corpo da requisição não é um JSON válido.")
 
 
+BUCKETS_LATENCIA = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0)
+
+
+def _escapar_label(valor: str) -> str:
+    return valor.replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
+
+
+def _rota_metrica(request: Request) -> str:
+    """Usa o template da rota (ex.: /api/v1/produtos/{produto_id}) para evitar explosão de cardinalidade."""
+    rota = request.scope.get("route")
+    if rota is not None and getattr(rota, "path", None):
+        return rota.path
+    return request.url.path
+
+
 def configurar_http(app: FastAPI, clock: Clock, nome_servico: str, dependencias_prontas: Callable[[], bool], logger) -> None:
-    """Registra correlation id, métricas, tratamento de erros e endpoints técnicos."""
-    contador: dict[int, int] = {}
+    """Registra correlation id, métricas Prometheus (RNF-31), logs JSON (RNF-27), erros e endpoints técnicos."""
+    trava = threading.Lock()
+    contadores: dict[tuple[str, str, int], int] = {}
+    histogramas: dict[tuple[str, str], dict[str, Any]] = {}
 
     @app.middleware("http")
     async def contexto(request: Request, call_next):
         recebido = request.headers.get("x-correlation-id")
         request.state.correlation_id = recebido.strip() if preenchido(recebido) else str(uuid.uuid4())
+        inicio = time.perf_counter()
         try:
             resposta = await call_next(request)
         except Exception:
@@ -244,7 +264,24 @@ def configurar_http(app: FastAPI, clock: Clock, nome_servico: str, dependencias_
             resposta = resposta_erro(request, clock, 500, "ERRO_INTERNO", "Erro interno do serviço.")
         resposta.headers["X-Correlation-Id"] = request.state.correlation_id
         if request.url.path != "/metrics":
-            contador[resposta.status_code] = contador.get(resposta.status_code, 0) + 1
+            duracao = time.perf_counter() - inicio
+            rota = _rota_metrica(request)
+            metodo = request.method
+            chave_req = (metodo, rota, resposta.status_code)
+            chave_lat = (metodo, rota)
+            with trava:
+                contadores[chave_req] = contadores.get(chave_req, 0) + 1
+                hist = histogramas.get(chave_lat)
+                if hist is None:
+                    hist = {"buckets": [0] * len(BUCKETS_LATENCIA), "count": 0, "sum": 0.0}
+                    histogramas[chave_lat] = hist
+                for idx, limite in enumerate(BUCKETS_LATENCIA):
+                    if duracao <= limite:
+                        hist["buckets"][idx] += 1
+                hist["count"] += 1
+                hist["sum"] += duracao
+            logger.info("%s %s %s %.1fms", metodo, rota, resposta.status_code, duracao * 1000,
+                        extra={"correlationId": request.state.correlation_id})
         return resposta
 
     @app.exception_handler(ErroApi)
@@ -275,13 +312,34 @@ def configurar_http(app: FastAPI, clock: Clock, nome_servico: str, dependencias_
 
     @app.get("/metrics", include_in_schema=False)
     async def metricas():
+        svc = _escapar_label(nome_servico)
+        with trava:
+            snapshot_contadores = sorted(contadores.items())
+            snapshot_histogramas = [
+                (chave, list(dados["buckets"]), dados["count"], dados["sum"])
+                for chave, dados in sorted(histogramas.items())
+            ]
         linhas = [
-            "# HELP http_requests_total Total de requisicoes HTTP respondidas",
+            "# HELP http_requests_total Total de requisicoes HTTP por servico, metodo, rota e status",
             "# TYPE http_requests_total counter",
         ]
-        for status in sorted(contador):
-            linhas.append(f'http_requests_total{{service="{nome_servico}",status="{status}"}} {contador[status]}')
-        return PlainTextResponse("\n".join(linhas) + "\n", media_type="text/plain; version=0.0.4")
+        for (metodo, rota, status), total in snapshot_contadores:
+            linhas.append(
+                f'http_requests_total{{service="{svc}",method="{_escapar_label(metodo)}",'
+                f'path="{_escapar_label(rota)}",status_code="{status}"}} {total}'
+            )
+        linhas.extend([
+            "# HELP http_request_duration_seconds Latencia das requisicoes HTTP em segundos por servico, metodo e rota",
+            "# TYPE http_request_duration_seconds histogram",
+        ])
+        for (metodo, rota), buckets, count, soma in snapshot_histogramas:
+            base = f'service="{svc}",method="{_escapar_label(metodo)}",path="{_escapar_label(rota)}"'
+            for limite, contagem in zip(BUCKETS_LATENCIA, buckets):
+                linhas.append(f'http_request_duration_seconds_bucket{{{base},le="{limite}"}} {contagem}')
+            linhas.append(f'http_request_duration_seconds_bucket{{{base},le="+Inf"}} {count}')
+            linhas.append(f"http_request_duration_seconds_sum{{{base}}} {soma:.6f}")
+            linhas.append(f"http_request_duration_seconds_count{{{base}}} {count}")
+        return PlainTextResponse("\n".join(linhas) + "\n", media_type="text/plain; version=0.0.4; charset=utf-8")
 
 
 def envelope(evento: str, origem: str, chave: str, correlacao: str, clock: Clock, payload: dict) -> dict:

@@ -944,10 +944,11 @@ Cenário: Dependência indisponível
   Então a resposta é 503 com codigo "DEPENDENCIA_INDISPONIVEL"
 
 # CA-39
-Cenário: Métricas
+Cenário: Métricas Prometheus por rota e latência (RNF-31)
   Dado uma aplicação nova e o produto PROD-1 conhecido
   Quando são feitas 1 requisição do CA-01 (201) e 2 do CA-08 (404)
-  Então GET /metrics contém as linhas http_requests_total{service="fornecimentos-service",status="201"} 1 e http_requests_total{service="fornecimentos-service",status="404"} 2
+  Então GET /metrics contém http_requests_total{service="fornecimentos-service",method="POST",path="/api/v1/fornecimentos",status_code="201"} 1 e http_requests_total{service="fornecimentos-service",method="GET",path="/api/v1/fornecimentos/{fornecimento_id}",status_code="404"} 2
+  E contém o histograma http_request_duration_seconds (_bucket, _sum e _count) usando o template da rota, sem o identificador bruto do recurso
 ```
 
 ## 9. Regras de negócio
@@ -1183,3 +1184,4 @@ Exceções justificadas à regra de um cenário de erro por RF: nenhuma. Atribut
 | 2.2 | 2026-11-24 | Grupo de Fornecimento e Produtos | Q-21: os tópicos `tenant_bloqueado` e `usuario_bloqueado` passaram a existir no kit (commit `90085b3`). Sem mudança de regra, API ou evento. |
 | 2.3 | 2026-11-26 | Grupo de Fornecimento e Produtos | Instante de evento com milissegundos (glossário, §7.4, `versao_evento`; CA-12, CA-17, CA-20 e exemplos ajustados; CA-62 novo). Motivo: no teste no kit com o `mercado-service` (26/11/2026), a reposição e a alteração de preço feitas no mesmo segundo da liberação de uma reserva foram descartadas pelo Mercado, que só aplica instante maior que o último. O mesmo acontecia com o `produto_atualizado` neste serviço (RN-20). Mudança compatível: o schema já aceitava frações. |
 | 2.4 | 2026-11-26 | Grupo de Fornecimento e Produtos | Respostas do professor (26/11/2026): oferta com preço 0 fica fora da vitrine dos outros (RN-18, glossário, API-06); `TENANT_ADMIN` cadastra e altera as ofertas da própria empresa (RN-01, RN-17, API-04, API-07, Q-10; CA-02 ajustado); CA-63 novo. **Mudanças de comportamento:** o comprador deixa de ver a oferta com preço 0, e o `TENANT_ADMIN` recebe 201 ou 200 onde recebia 403. |
+| 2.5 | 2026-11-30 | Grupo de Fornecimento e Produtos | Observabilidade AWS (`docs/GUIA-OBSERVABILIDADE-GRUPOS.md` do kit, RNF-27/31/32): `GET /metrics` (CA-39) passa a expor `http_requests_total` com labels `service`, `method`, `path` (template da rota) e `status_code`, além do histograma `http_request_duration_seconds`; requisições HTTP passam a emitir log JSON com `correlationId` em `stdout`; camada de adaptadores ganha OpenTelemetry (OTLP → AWS X-Ray) e propagação W3C `traceparent` no Kafka e no outbox. |

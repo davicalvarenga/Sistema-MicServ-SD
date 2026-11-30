@@ -368,3 +368,29 @@ def test_produto_excluido_desativa_a_referencia(repo):
     r = cliente.post("/api/v1/fornecimentos", headers=auth(), json={
         "produto_id": pid, "preco": 1, "quantidade_disponivel": 1, "origem": {"cidade": "Goiânia", "uf": "GO"}})
     assert r.status_code == 422 and r.json()["codigo"] == "PRODUTO_INEXISTENTE"
+
+
+def test_outbox_propaga_traceparent_sem_sujar_envelope(repo, outbox):
+    from adaptadores.telemetria import configurar_otel, iniciar_span, injetar_contexto_trace
+    from fastapi import FastAPI
+
+    bus, kafka = outbox
+    configurar_otel(FastAPI(), "fornecimentos-service")
+    rastros_publicacao = []
+    publish_original = kafka.publish
+
+    def publish_capturando_trace(topic, key, message):
+        rastros_publicacao.append(injetar_contexto_trace())
+        publish_original(topic, key, message)
+
+    kafka.publish = publish_capturando_trace
+    mensagem = _mensagem("tr-1", 1)
+    with iniciar_span("http.post", "fornecimentos-service"):
+        trace_origem = injetar_contexto_trace()["traceparent"]
+        bus.publish("estoque_atualizado", "F-1", mensagem)
+    assert "_trace" not in mensagem  # não muta o dicionário do chamador
+    assert bus.publicar_pendentes() == 1
+    assert kafka.publicadas[0][2] == mensagem  # envelope JSON publicado no Kafka fica limpo
+    assert len(rastros_publicacao) == 1
+    # Mesmo Trace ID (segundo campo do traceparent W3C: 00-<trace_id>-<span_id>-<flags>)
+    assert rastros_publicacao[0]["traceparent"].split("-")[1] == trace_origem.split("-")[1]
