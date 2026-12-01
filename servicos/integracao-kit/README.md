@@ -139,7 +139,7 @@ O workflow constrói a imagem, envia ao Amazon ECR e manda o servidor da AWS (`a
 **O que depende da Infraestrutura antes do primeiro deploy:**
 
 1. Cadastrar os Secrets `AWS_ACCESS_KEY_ID` e `AWS_SECRET_ACCESS_KEY` neste repositório. Para isso, o dono do repositório adiciona `Printf-PedroCardoso` como colaborador.
-2. Aplicar no RDS, com a role `portal_ddl`, a nossa proposta de DDL ([`docs/banco/`](../../docs/banco/README.md)), depois do `01-init.sql` do kit. Os serviços usam só DML (`svc_produtos` e `svc_fornecimentos`) e não criam tabelas; sem o DDL, o `/health/ready` responde 200, mas o cadastro falha.
+2. Criar as nossas tabelas no RDS. Pela decisão do professor (30/11/2026), o RDS só muda por migração do repositório do grupo de Banco de Dados (`zzMaverick/BDSD`). A migração que eles precisam incluir é a [`02-migracao-produtos-fornecimentos.sql`](../../docs/banco/02-migracao-produtos-fornecimentos.sql). Os serviços usam só DML (`svc_produtos` e `svc_fornecimentos`) e não criam tabelas; sem o DDL, o `/health/ready` responde 200, mas o cadastro falha.
 3. Criar no Redpanda da AWS os tópicos `reserva_estoque_recusada`, `produto_atualizado`, `produto_excluido` e `fornecimento_atualizado` (K14), com 3 partições.
 
 **Autenticação.** Enquanto o serviço de Autenticação não estiver no ar na AWS, a rota do JWKS não responde, e as rotas autenticadas dos nossos serviços respondem 503 `DEPENDENCIA_INDISPONIVEL`. `/health` e `/health/ready` não exigem token.
