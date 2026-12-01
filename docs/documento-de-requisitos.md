@@ -3,7 +3,7 @@
 **Grupo:** Fornecimento e Produtos
 **Sistema:** Portal B2B Distribuído (disciplina de Sistemas Distribuídos)
 **Integrantes:** Daniel Carvalho Coutinho, Davi Coelho de Alvarenga, Gabriel Vicentte dos Santos Ferreira, Rafael de Castro Noleto
-**Versão:** 0.17 (rascunho para revisão interna)
+**Versão:** 0.18 (rascunho para revisão interna)
 **Data:** 30/11/2026
 
 > Itens com status **Pendente** ou **Proposto** ainda podem mudar. O Grupo de Teste (QA) deve testar apenas itens com status **Confirmado** até a versão 1.0 deste documento.
@@ -73,6 +73,7 @@ Os itens abaixo pertencem a outros grupos. Este documento descreve apenas a inte
 | F21 | Contrato DR-BD-002 v1.0 do grupo de Banco de Dados (repositório `zzMaverick/BDSD`, commit `c07e0e3`, 30/11/2026) e issue #1 aberta pelo QA (`greenBalding`) sobre o CA-050 / RNF-002: propõe banco único `portal_b2b` com 13 tabelas no schema `public` e marca o critério de isolamento por domínio como não atendido. Diverge de requisitos confirmados do grupo (`fornecimento` com `negociacao_id NOT NULL`, quantidade `INT`, ausência de origem, reserva e outbox); convivência validada no PostgreSQL 16.2 mantendo os schemas `produtos` e `fornecimentos` (ADR-024) |
 | F22 | Atualizações do grupo de Infraestrutura em 30/11/2026: fechamento da issue #8 (criação dos 4 tópicos `produto_atualizado`, `produto_excluido`, `fornecimento_atualizado` e `reserva_estoque_recusada` no Redpanda e no `CONTRACTS.md`, com a aplicação do DDL no RDS atribuída ao grupo de Banco de Dados) e publicação de `docs/GUIA-OBSERVABILIDADE-GRUPOS.md` (logs JSON em `stdout`, `/metrics` Prometheus por rota com histograma `http_request_duration_seconds`, e OpenTelemetry OTLP → AWS X-Ray com `traceparent` no Kafka) |
 | F23 | Decisão do professor sobre o banco da AWS, repassada ao grupo em 30/11/2026: quem controla o RDS usa unicamente o SQL do repositório do grupo de Banco de Dados (`zzMaverick/BDSD`), e o banco só muda por migração publicada nesse repositório |
+| F24 | Aviso da Infraestrutura (Pedro Cardoso) em 01/12/2026 e guia `docs/GUIA-DEPLOY-BANCO.md` do kit (commit `c5eb3b1`): o RDS foi zerado e recriado com o `01_estrutura.sql` e o `02_carga_perfis.sql` do BDSD; mudanças novas entram como arquivos numerados em `migrations/` do BDSD, validados num PostgreSQL 17.6 limpo e aplicados no RDS pelo GitHub Actions |
 
 Quando F8 divergir de uma orientação do professor (F2, F3, F6, F7), vale a do professor, e a divergência é registrada como pendência para alinhamento com o grupo de Infraestrutura. Quando os próprios arquivos de F8 divergirem entre si, vale o que está implementado (script de tópicos, script do banco e código), e a divergência também é registrada.
 
@@ -570,7 +571,7 @@ Pendências resolvidas continuam na tabela, marcadas, para manter o histórico. 
 | P-35 | O protótipo do grupo de UX/UI (F13) diverge do contrato dos nossos serviços: tipo de transporte "Rodoviário" (fora da lista `GRANEL`, `REFRIGERADO`, `CARGA_SECA`, `PERIGOSO`); origem do fornecimento como texto livre ("Sorriso - MT") em vez de cidade e UF; produto digitado em vez de escolhido do catálogo; categoria no formulário de fornecimento (é atributo do produto); status "Ativo" e "Pausado" no fornecimento, que não existe (depende da P-11); quantidade com até 3 casas decimais (a API aceita 2). O protótipo não chama as APIs, então nada quebra hoje | Grupo de UX/UI |
 | P-36 | **Resolvida pelo grupo.** O `produtos-service` consome `fornecimento_criado` e marca o produto como movimentado (coluna `movimentado`, DDL v1.4). A alteração e a exclusão usam gravações condicionais e recusam com 409 o produto movimentado (ESP-PRD-001 v2.0) | |
 | P-37 | **Resolvida (F18 e F22).** O `fornecimento_atualizado` e o `reserva_estoque_recusada` foram criados no Redpanda e no `CONTRACTS.md` pela Infraestrutura na issue #8 (30/11/2026), e o Mercado confirmou o consumo de `fornecimento_atualizado` (F18) | |
-| P-38 | **Encaminhada (F21, F22, F23).** Pela decisão do professor (F23), o banco da AWS só muda por migração do repositório do grupo de Banco de Dados. O grupo entregou a migração `docs/banco/02-migracao-produtos-fornecimentos.sql`, que cria os schemas `produtos` e `fornecimentos`, as 9 tabelas dos dois serviços e as permissões, sem depender do `01-init.sql` do kit nem da role `portal_ddl` e sem tocar no `public`. Falta o grupo de Banco de Dados incluí-la no repositório deles e aplicá-la no RDS | Banco de Dados |
+| P-38 | **Encaminhada (F21, F22, F23, F24).** Pela decisão do professor (F23), o banco da AWS só muda por migração do repositório do grupo de Banco de Dados. O grupo entregou a migração `docs/banco/02-migracao-produtos-fornecimentos.sql`, que cria os schemas `produtos` e `fornecimentos`, as 9 tabelas dos dois serviços e as permissões, sem depender do `01-init.sql` do kit nem da role `portal_ddl` e sem tocar no `public`. Com o RDS zerado (F24), os nossos schemas não existem mais lá; a versão 1.1 da migração passa no CI do BDSD (sem as roles `svc_*`). Falta o grupo de Banco de Dados incluí-la em `migrations/` do repositório deles; o pipeline aplica no RDS | Banco de Dados |
 
 ---
 
@@ -618,3 +619,4 @@ Pendências resolvidas continuam na tabela, marcadas, para manter o histórico. 
 | 0.15 | 29/11/2026 | Resposta do grupo de Compra e Demanda (F20): consumidores da Demanda no módulo e na tabela de tópicos |
 | 0.16 | 30/11/2026 | Inclusão das fontes F21 (DR-BD-002 v1.0 do grupo de Banco de Dados e issue #1 do QA) e F22 (fechamento da issue #8 e guia de observabilidade AWS da Infraestrutura). P-26, P-27 e P-37 resolvidas; P-28 atualizada; nova pendência P-38 |
 | 0.17 | 01/12/2026 | Decisão do professor sobre o banco da AWS (F23); P-38 encaminhada com a migração `02-migracao-produtos-fornecimentos.sql` |
+| 0.18 | 01/12/2026 | Fonte F24 (RDS zerado e pipeline de migrações do BDSD); P-38 atualizada com a versão 1.1 da migração |

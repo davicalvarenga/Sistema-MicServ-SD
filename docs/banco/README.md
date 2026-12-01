@@ -2,9 +2,11 @@
 
 > **Banco da AWS (01/12/2026).** Pela decisão do professor, o RDS usa só o SQL do repositório do grupo de Banco de Dados ([`zzMaverick/BDSD`](https://github.com/zzMaverick/BDSD)) e só muda por migração publicada lá. Para esse banco, use a migração [`02-migracao-produtos-fornecimentos.sql`](02-migracao-produtos-fornecimentos.sql): ela cria os schemas `produtos` e `fornecimentos`, as 9 tabelas e as permissões de `svc_produtos` e `svc_fornecimentos`, sem depender do `01-init.sql` do kit nem da role `portal_ddl` e sem tocar no `public`.
 >
-> **Ordem:** `00_criar_banco.sql`, `01_estrutura.sql` e `02_carga_perfis.sql` do BDSD; criação das roles `svc_*` (no kit, `database/permissions/00_criar_roles.sql`); esta migração, com o usuário que administra o banco. Pode ser executada mais de uma vez.
+> **Pipeline do BDSD (01/12/2026).** A Infraestrutura zerou o RDS (PostgreSQL 17) e o recriou só com o `01_estrutura.sql` e o `02_carga_perfis.sql` do BDSD, o que apagou os nossos schemas. Toda mudança nova entra como arquivo numerado em `migrations/` do BDSD: o GitHub Actions valida num PostgreSQL 17.6 limpo, sem as roles `svc_*`, e depois aplica no RDS com o usuário administrador (guia `docs/GUIA-DEPLOY-BANCO.md` do kit). Esta migração vai para lá com o número que o grupo de Banco escolher (ex.: `migrations/001_schemas_produtos_fornecimentos.sql`).
 >
-> **Como foi testada (01/12/2026, PostgreSQL 16):** nessa ordem, duas vezes seguidas, sem erro. O `pg_dump` dos schemas `produtos` e `fornecimentos` ficou idêntico ao do banco montado com o `01-init.sql` do kit (commit `0db9f36`) e a proposta abaixo. A suíte completa dos dois serviços passou sobre esse banco: 68 testes no Produtos e 120 no Fornecimentos.
+> **Roles:** desde a versão 1.1, as permissões só são concedidas às roles `svc_produtos` e `svc_fornecimentos` que existirem. No CI do BDSD a migração cria os schemas e as tabelas e só avisa (NOTICE) que pulou as permissões; no RDS, onde as roles existem, concede. Pode ser executada mais de uma vez.
+>
+> **Como foi testada (01/12/2026):** versão 1.0 em PostgreSQL 16, na ordem do BDSD seguida das permissões do kit, com `pg_dump` dos schemas idêntico ao do `01-init.sql` do kit (commit `0db9f36`) com a proposta abaixo. Versão 1.1 em PostgreSQL 17.6 reproduzindo os dois jobs do pipeline: CI sem roles (passa, com o NOTICE) e RDS com administrador sem superusuário, as 9 roles `svc_*`, baseline, migração, permissões do kit e a migração de novo (sem erro; cada serviço só faz DML no próprio schema e não cria tabelas). A suíte completa dos dois serviços passou sobre esse banco: 68 testes no Produtos e 120 no Fornecimentos.
 >
 > A proposta abaixo (`01-proposta-ddl-produtos-fornecimentos.sql`) continua valendo para o kit local até o commit `0db9f36`.
 

@@ -2,7 +2,7 @@
 -- Migração dos schemas produtos e fornecimentos para o banco do grupo de Banco de Dados
 -- Grupo: Fornecimento e Produtos
 -- Destinatário: grupo de Banco de Dados (repositório zzMaverick/BDSD)
--- Versão: 1.0 (01/12/2026)
+-- Versão: 1.1 (01/12/2026)
 --
 -- Por que existe: o professor decidiu (30/11/2026) que o banco da AWS usa só o SQL
 -- do repositório do grupo de Banco de Dados e só muda por migração publicada nesse
@@ -19,25 +19,20 @@
 -- Independência: não depende do 01-init.sql do kit nem da role portal_ddl. Não cria,
 -- não altera e não apaga nada do schema public. Não muda senha de nenhuma role.
 --
--- Pré-requisito: as roles svc_produtos e svc_fornecimentos já existem (no kit, são
--- criadas por database/permissions/00_criar_roles.sql). Se não existirem, a migração
--- para com erro antes de criar qualquer objeto.
+-- Roles: as permissões só são concedidas às roles svc_produtos e svc_fornecimentos
+-- que existirem no banco. No RDS elas já existem (criadas pela Infraestrutura). No CI
+-- do BDSD (PostgreSQL limpo, sem as roles), a migração cria os schemas e as tabelas e
+-- só avisa (NOTICE) que pulou as permissões.
 --
--- Execução: com o usuário que administra o banco (o dono das tabelas do public),
--- conectado ao banco portal_b2b, depois do 01_estrutura.sql e da criação das roles.
+-- Uso no repositório BDSD: copiar para migrations/ com o número que o grupo de Banco
+-- escolher (ex.: migrations/001_schemas_produtos_fornecimentos.sql). O runner do kit
+-- (scripts/aws-migrate-rds.sh) aplica com o usuário administrador do RDS.
+-- Execução manual:
 --   psql -X -v ON_ERROR_STOP=1 -d portal_b2b -f 02-migracao-produtos-fornecimentos.sql
 -- Pode ser executada mais de uma vez: tudo usa IF NOT EXISTS.
 -- ==============================================================================
 
 BEGIN;
-
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'svc_produtos')
-     OR NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'svc_fornecimentos') THEN
-    RAISE EXCEPTION 'As roles svc_produtos e svc_fornecimentos precisam existir antes desta migração';
-  END IF;
-END $$;
 
 -- ------------------------------------------------------------------------------
 -- 1. Schemas
@@ -159,22 +154,30 @@ CREATE INDEX IF NOT EXISTS ix_fornecimentos_outbox_pendente
 
 -- ------------------------------------------------------------------------------
 -- 4. Permissões: só DML, cada serviço no seu schema (menor privilégio)
+--    Concedidas só se a role existir (no CI do BDSD as roles não existem).
 -- ------------------------------------------------------------------------------
 
-GRANT USAGE ON SCHEMA produtos TO svc_produtos;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA produtos TO svc_produtos;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA produtos TO svc_produtos;
-ALTER DEFAULT PRIVILEGES IN SCHEMA produtos
-  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO svc_produtos;
-ALTER DEFAULT PRIVILEGES IN SCHEMA produtos
-  GRANT USAGE, SELECT ON SEQUENCES TO svc_produtos;
-
-GRANT USAGE ON SCHEMA fornecimentos TO svc_fornecimentos;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA fornecimentos TO svc_fornecimentos;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA fornecimentos TO svc_fornecimentos;
-ALTER DEFAULT PRIVILEGES IN SCHEMA fornecimentos
-  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO svc_fornecimentos;
-ALTER DEFAULT PRIVILEGES IN SCHEMA fornecimentos
-  GRANT USAGE, SELECT ON SEQUENCES TO svc_fornecimentos;
+DO $$
+DECLARE
+  par RECORD;
+BEGIN
+  FOR par IN SELECT * FROM (VALUES ('produtos', 'svc_produtos'),
+                                   ('fornecimentos', 'svc_fornecimentos')) AS t(esquema, papel)
+  LOOP
+    IF EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = par.papel) THEN
+      EXECUTE format('GRANT USAGE ON SCHEMA %I TO %I', par.esquema, par.papel);
+      EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA %I TO %I',
+                     par.esquema, par.papel);
+      EXECUTE format('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA %I TO %I',
+                     par.esquema, par.papel);
+      EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA %I GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %I',
+                     par.esquema, par.papel);
+      EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA %I GRANT USAGE, SELECT ON SEQUENCES TO %I',
+                     par.esquema, par.papel);
+    ELSE
+      RAISE NOTICE 'Role % não existe; permissões do schema % não foram concedidas', par.papel, par.esquema;
+    END IF;
+  END LOOP;
+END $$;
 
 COMMIT;
