@@ -2,6 +2,8 @@
 
 Como rodar o `produtos-service` e o `fornecimentos-service` dentro do kit de infraestrutura da turma ([`Printf-PedroCardoso/portal-b2b-kit-infra`](https://github.com/Printf-PedroCardoso/portal-b2b-kit-infra), commit `90085b3`; o passo a passo foi executado no `b23af3b`), com duas instâncias de cada serviço, o PostgreSQL e o Redpanda do kit.
 
+> **Atenção (01/12/2026):** no commit `9d0f36c`, o banco local do kit passou a ser o modelo do grupo de Banco de Dados (DR-BD-002, schema `public`), e o `database/01-init.sql` virou `01-init.legacy.sql`. Esse banco não cria os schemas `produtos` e `fornecimentos` nem a role `portal_ddl`, de que a nossa proposta de DDL precisa. Use o kit até o commit `0db9f36` (`git checkout 0db9f36`), o mesmo que o nosso CI usa, até a Infraestrutura voltar a criar os schemas por serviço. O SQL do grupo de Banco aplicado junto com o `01-init.sql` não atrapalha os nossos serviços (ADR-024 do Relatório Técnico).
+
 | Arquivo | Para que serve |
 |---|---|
 | [`docker-compose.override.yml`](docker-compose.override.yml) | Troca o build dos contêineres `app1-produtos`, `app2-produtos`, `app1-fornecimentos` e `app2-fornecimentos` do kit pelos nossos serviços, passa as variáveis de que eles precisam e aplica a [proposta de DDL](../../docs/banco/README.md) na primeira inicialização do banco. Não altera nenhum arquivo do kit |
