@@ -3,7 +3,7 @@
 **Grupo:** Fornecimento e Produtos
 **Sistema:** Portal B2B Distribuído (disciplina de Sistemas Distribuídos)
 **Integrantes:** Daniel Carvalho Coutinho, Davi Coelho de Alvarenga, Gabriel Vicentte dos Santos Ferreira, Rafael de Castro Noleto
-**Versão:** 0.15 (esboço)
+**Versão:** 0.16 (esboço)
 **Data:** 30/11/2026
 
 ---
@@ -634,8 +634,9 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
 - **Verificação empírica (PostgreSQL 16.2, 30/11/2026):** testamos a aplicação do `01_estrutura.sql` do `zzMaverick/BDSD` junto com o `01-init.sql` do kit e o nosso DDL nas duas ordens (kit → BDSD → nosso DDL e kit → nosso DDL → BDSD). Em ambas, as 13 tabelas do `public` coexistem sem conflito com `produtos` (3 tabelas) e `fornecimentos` (6 tabelas), `svc_produtos` e `svc_fornecimentos` recebem `permission denied` ao tentar ler o `public`, e todos os 18 testes de integração com PostgreSQL passaram. Aplicado **no lugar** do `01-init.sql`, o `01_estrutura.sql` derruba os dois serviços porque não cria roles (`portal_ddl`, `svc_*`) nem schemas. Além disso, o `01_estrutura.sql` não é idempotente (falha na segunda execução com `relation "perfil" already exists`).
 - **Alternativas consideradas:** reescrever os dois serviços para usar as tabelas do `public`. Descartada por violar regras do professor (oferta na vitrine, quantidades decimais, reserva de estoque e origem para frete), quebrar o padrão de isolamento adotado pelos demais grupos e pela Infraestrutura, e contrariar a própria issue #1 do QA sobre o CA-050. Caso o professor determine formalmente a adoção do banco único, a migração será reavaliada com toda a turma.
 - **Consequências:** exige coordenação operacional no RDS (ordem: `01-init.sql` → `01_estrutura.sql` uma única vez → `01-proposta-ddl-produtos-fornecimentos.sql` como `portal_ddl`) e confirmação de quem aplicará o nosso DDL no RDS (a Infra registrou na issue #8 que essa execução fica com o grupo de Banco de Dados).
+- **Revisão (01/12/2026), decisão do professor:** quem controla o RDS usa unicamente o SQL do repositório do grupo de Banco de Dados, e o banco só muda por migração publicada nesse repositório. A decisão de manter os schemas `produtos` e `fornecimentos` continua, mas o caminho muda: em vez de aplicar a proposta de DDL sobre o `01-init.sql` do kit, entregamos ao grupo de Banco de Dados a migração `docs/banco/02-migracao-produtos-fornecimentos.sql`, que cria os dois schemas, as 9 tabelas e as permissões de DML sem depender do `01-init.sql` nem da role `portal_ddl` e sem tocar no `public`. Verificação: aplicada depois do `00_criar_banco.sql`, do `01_estrutura.sql` e do `02_carga_perfis.sql` do `zzMaverick/BDSD` e das permissões do kit (commit `9d0f36c`), roda duas vezes sem erro, produz estrutura idêntica à do `01-init.sql` com a proposta de DDL (comparação do `pg_dump`) e a suíte completa passa (68 testes no Produtos e 120 no Fornecimentos).
 - **Evidência na implementação:** `docs/banco/01-proposta-ddl-produtos-fornecimentos.sql`; `servicos/produtos-service/adaptadores/postgres.py` e `servicos/fornecimentos-service/adaptadores/postgres.py` (todas as queries qualificadas em `produtos.*` e `fornecimentos.*`).
-- **Status:** Aceita (sujeita à decisão final do professor sobre o CA-050)
+- **Status:** Aceita; revisada em 01/12/2026 pela decisão do professor (migração entregue ao grupo de Banco de Dados)
 
 ### ADR-025: Observabilidade na AWS (logs JSON, Prometheus por rota e OpenTelemetry/X-Ray)
 
@@ -721,6 +722,7 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
 | 0.13 | 24/11/2026 | Kit no commit `90085b3`: rota do JWKS no gateway (K13, seção 3.4) e tópicos `tenant_bloqueado` e `usuario_bloqueado` criados (seção 13) |
 | 0.14 | 26/11/2026 | Respostas do professor (F19 do Documento de Requisitos): perfis por rota na seção 6 e na verificação do token; qualquer empresa altera ou exclui produto sem movimentação; o `TENANT_ADMIN` age pela própria empresa; oferta com preço zero fora da vitrine dos compradores |
 | 0.15 | 30/11/2026 | Novos ADR-024 (convivência validada com o DR-BD-002 do grupo de Banco de Dados e risco operacional no RDS) e ADR-025 (observabilidade AWS: logs JSON por requisição, `/metrics` Prometheus com histograma por rota e OpenTelemetry/X-Ray com `traceparent` no Kafka e outbox). Seções 3.3, 10, 13 e 15 atualizadas |
+| 0.16 | 01/12/2026 | ADR-024 revisada com a decisão do professor sobre o banco da AWS e a migração `02-migracao-produtos-fornecimentos.sql` |
 | 0.4 | 10/11/2026 | ADR-012 passa a RS256 com JWKS, conforme o grupo de Autenticação (issues #2 e #13). Seção 7 atualizada |
 | 0.3 | 26/10/2026 | Ligação com o Contrato de Eventos e com a proposta de DDL testada. Verificação do ADR-006 por teste de concorrência |
 | 0.2 | 26/10/2026 | Incorporação do kit de infraestrutura: stack, portas, schemas, tópicos, chaves, envelope, padrão de API e segurança. Nova seção 3.4 com a análise do kit (11 pontos, um verificado por teste). ADR-002, 003, 007, 008, 009, 011, 012, 015, 017 e 019 passam a Aceita. Novos ADR-020, 021 e 022 |

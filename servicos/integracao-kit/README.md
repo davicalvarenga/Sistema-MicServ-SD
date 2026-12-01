@@ -2,6 +2,8 @@
 
 Como rodar o `produtos-service` e o `fornecimentos-service` dentro do kit de infraestrutura da turma ([`Printf-PedroCardoso/portal-b2b-kit-infra`](https://github.com/Printf-PedroCardoso/portal-b2b-kit-infra), commit `90085b3`; o passo a passo foi executado no `b23af3b`), com duas instâncias de cada serviço, o PostgreSQL e o Redpanda do kit.
 
+> **Atenção (01/12/2026):** no commit `9d0f36c`, o banco local do kit passou a ser o modelo do grupo de Banco de Dados (DR-BD-002, schema `public`), e o `database/01-init.sql` virou `01-init.legacy.sql`. Esse banco não cria os schemas `produtos` e `fornecimentos` nem a role `portal_ddl`, de que a nossa proposta de DDL precisa. Use o kit até o commit `0db9f36` (`git checkout 0db9f36`), o mesmo que o nosso CI usa, até a Infraestrutura voltar a criar os schemas por serviço. O SQL do grupo de Banco aplicado junto com o `01-init.sql` não atrapalha os nossos serviços (ADR-024 do Relatório Técnico).
+
 | Arquivo | Para que serve |
 |---|---|
 | [`docker-compose.override.yml`](docker-compose.override.yml) | Troca o build dos contêineres `app1-produtos`, `app2-produtos`, `app1-fornecimentos` e `app2-fornecimentos` do kit pelos nossos serviços, passa as variáveis de que eles precisam e aplica a [proposta de DDL](../../docs/banco/README.md) na primeira inicialização do banco. Não altera nenhum arquivo do kit |
@@ -137,7 +139,7 @@ O workflow constrói a imagem, envia ao Amazon ECR e manda o servidor da AWS (`a
 **O que depende da Infraestrutura antes do primeiro deploy:**
 
 1. Cadastrar os Secrets `AWS_ACCESS_KEY_ID` e `AWS_SECRET_ACCESS_KEY` neste repositório. Para isso, o dono do repositório adiciona `Printf-PedroCardoso` como colaborador.
-2. Aplicar no RDS, com a role `portal_ddl`, a nossa proposta de DDL ([`docs/banco/`](../../docs/banco/README.md)), depois do `01-init.sql` do kit. Os serviços usam só DML (`svc_produtos` e `svc_fornecimentos`) e não criam tabelas; sem o DDL, o `/health/ready` responde 200, mas o cadastro falha.
+2. Criar as nossas tabelas no RDS. Pela decisão do professor (30/11/2026), o RDS só muda por migração do repositório do grupo de Banco de Dados (`zzMaverick/BDSD`). A migração que eles precisam incluir é a [`02-migracao-produtos-fornecimentos.sql`](../../docs/banco/02-migracao-produtos-fornecimentos.sql). Os serviços usam só DML (`svc_produtos` e `svc_fornecimentos`) e não criam tabelas; sem o DDL, o `/health/ready` responde 200, mas o cadastro falha.
 3. Criar no Redpanda da AWS os tópicos `reserva_estoque_recusada`, `produto_atualizado`, `produto_excluido` e `fornecimento_atualizado` (K14), com 3 partições.
 
 **Autenticação.** Enquanto o serviço de Autenticação não estiver no ar na AWS, a rota do JWKS não responde, e as rotas autenticadas dos nossos serviços respondem 503 `DEPENDENCIA_INDISPONIVEL`. `/health` e `/health/ready` não exigem token.

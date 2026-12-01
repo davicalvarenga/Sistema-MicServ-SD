@@ -1,5 +1,13 @@
 # Proposta de DDL: schemas `produtos` e `fornecimentos`
 
+> **Banco da AWS (01/12/2026).** Pela decisão do professor, o RDS usa só o SQL do repositório do grupo de Banco de Dados ([`zzMaverick/BDSD`](https://github.com/zzMaverick/BDSD)) e só muda por migração publicada lá. Para esse banco, use a migração [`02-migracao-produtos-fornecimentos.sql`](02-migracao-produtos-fornecimentos.sql): ela cria os schemas `produtos` e `fornecimentos`, as 9 tabelas e as permissões de `svc_produtos` e `svc_fornecimentos`, sem depender do `01-init.sql` do kit nem da role `portal_ddl` e sem tocar no `public`.
+>
+> **Ordem:** `00_criar_banco.sql`, `01_estrutura.sql` e `02_carga_perfis.sql` do BDSD; criação das roles `svc_*` (no kit, `database/permissions/00_criar_roles.sql`); esta migração, com o usuário que administra o banco. Pode ser executada mais de uma vez.
+>
+> **Como foi testada (01/12/2026, PostgreSQL 16):** nessa ordem, duas vezes seguidas, sem erro. O `pg_dump` dos schemas `produtos` e `fornecimentos` ficou idêntico ao do banco montado com o `01-init.sql` do kit (commit `0db9f36`) e a proposta abaixo. A suíte completa dos dois serviços passou sobre esse banco: 68 testes no Produtos e 120 no Fornecimentos.
+>
+> A proposta abaixo (`01-proposta-ddl-produtos-fornecimentos.sql`) continua valendo para o kit local até o commit `0db9f36`.
+
 **De:** grupo de Fornecimento e Produtos
 **Para:** grupo de Banco de Dados (com cópia ao grupo de Infraestrutura)
 **Data:** 26/10/2026 (versão 1.4: 16/11/2026)

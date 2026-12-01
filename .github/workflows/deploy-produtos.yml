@@ -53,7 +53,13 @@ jobs:
       - name: Instalar dependências
         run: pip install -r requirements-dev.txt
       - name: Baixar o script do banco do kit de infraestrutura
-        run: git clone --depth 1 https://github.com/Printf-PedroCardoso/portal-b2b-kit-infra "$RUNNER_TEMP/kit"
+        # Kit fixado no commit 0db9f36 (30/11/2026), o último com database/01-init.sql e já com os nossos 4 tópicos.
+        # No 9d0f36c (01/12/2026), o banco do kit passou a ser o do grupo de Banco (schema public) e o
+        # 01-init.sql virou 01-init.legacy.sql; os nossos schemas e a role portal_ddl deixaram de ser criados.
+        run: |
+          git init -q "$RUNNER_TEMP/kit"
+          git -C "$RUNNER_TEMP/kit" fetch -q --depth 1 https://github.com/Printf-PedroCardoso/portal-b2b-kit-infra 0db9f364229480fb524744337e370dcff5b42a24
+          git -C "$RUNNER_TEMP/kit" checkout -q FETCH_HEAD
       - name: Executar suíte completa de testes
         env:
           PG_ADMIN_DSN: host=localhost port=5432 dbname=postgres user=postgres
