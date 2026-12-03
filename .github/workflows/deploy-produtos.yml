@@ -102,7 +102,8 @@ jobs:
           docker build -t "${FULL_IMAGE}" "${CONTEXTO_BUILD}"
 
       - name: Varredura de vulnerabilidades com Trivy, 0 CRITICAL (RNF-26)
-        uses: aquasecurity/trivy-action@0.28.0
+        # O modelo do kit usa @0.28.0, tag que não existe (as tags têm o prefixo v). Fixado pelo commit da v0.36.0.
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ steps.build-image.outputs.full_image }}
           format: "table"
