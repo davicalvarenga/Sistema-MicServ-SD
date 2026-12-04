@@ -40,10 +40,8 @@ ESCOPOS_ALTERACAO = ("SUPPLIER", "TENANT_ADMIN")  # RN-17
 STATUS_CANCELADO = "CANCELADO"
 STATUS_VENDA_CONCLUIDA = "VENDA_CONCLUIDA"
 MAXIMO = Decimal("9999999999.99")
+MAXIMO_QUANTIDADE = 2147483647  # quantidade_disponivel é INT em public.fornecimento
 ZERO = Decimal("0")
-# Siglas das 27 unidades da federação (IBGE), usadas na origem do fornecimento (RN-02)
-UFS = ("AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI",
-       "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO")
 
 
 class EventBus(Protocol):
@@ -58,14 +56,14 @@ class RepositorioFornecimentos(Protocol):
     def registrar_evento_processado(self, event_id: str) -> None: ...
     def salvar_produto_referencia(self, produto: dict) -> None: ...
     def obter_produto_referencia(self, produto_id: str) -> dict | None: ...
+    def origem_da_empresa(self, empresa_id: str) -> dict | None: ...
     def inserir_fornecimento(self, fornecimento: dict) -> None: ...
     def obter_fornecimento(self, fornecimento_id: str) -> dict | None: ...
     def listar_fornecimentos(self, produto_id: str | None, offset: int, limite: int,
                              incluir_zeradas_de: tuple[str, ...]) -> tuple[list[dict], int]: ...
     def alterar_preco(self, fornecimento_id: str, preco: Decimal, atualizado_em: datetime) -> dict | None: ...
     def zerar_disponivel(self, fornecimento_id: str, atualizado_em: datetime) -> tuple[dict, Decimal] | None: ...
-    def aplicar_movimento(self, fornecimento_id: str, delta_disponivel: Decimal,
-                          delta_reservada: Decimal, atualizado_em: datetime) -> dict | None: ...
+    def aplicar_movimento(self, fornecimento_id: str, delta_disponivel: int, atualizado_em: datetime) -> dict | None: ...
     def obter_reserva(self, pedido_id: str, fornecimento_id: str) -> dict | None: ...
     def salvar_reserva(self, reserva: dict) -> None: ...
     def disponivel(self) -> bool: ...
@@ -92,28 +90,40 @@ def decimal_valido(valor: Any, minimo_exclusivo: bool = True, maximo: Decimal | 
     return numero
 
 
-def origem_valida(valor: Any) -> dict | None:
-    """Origem do fornecimento (RN-02): objeto com cidade (1 a 255 caracteres) e uf (sigla da lista UFS)."""
-    if not isinstance(valor, dict):
+def inteiro_valido(valor: Any, minimo_exclusivo: bool = True, maximo: int | None = MAXIMO_QUANTIDADE) -> int | None:
+    """Quantidade: número inteiro (5 e 5.0 valem, 5.5 não), porque public.fornecimento guarda INT."""
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)):
         return None
-    cidade, uf = valor.get("cidade"), valor.get("uf")
-    if not isinstance(cidade, str) or not 1 <= len(cidade.strip()) <= 255:
+    if isinstance(valor, float) and not valor.is_integer():
         return None
-    if not isinstance(uf, str) or uf.strip() not in UFS:
+    numero = int(valor)
+    if (minimo_exclusivo and numero <= 0) or numero < 0:
         return None
-    return {"cidade": cidade.strip(), "uf": uf.strip()}
+    if maximo is not None and numero > maximo:
+        return None
+    return numero
 
 
 def numero_json(valor: Decimal | None) -> float | None:
     return None if valor is None else float(valor)
 
 
+def copiar_origem(origem: dict | None) -> dict | None:
+    """A origem vem do endereço da empresa e pode faltar se o endereço for apagado depois do cadastro."""
+    return dict(origem) if origem else None
+
+
+def quantidade_json(valor) -> int | None:
+    return None if valor is None else int(valor)
+
+
 def projecao(fornecimento: dict) -> dict:
     """Resposta da API-04/05/06: atributos do §6.1 com decimais como número JSON."""
     resposta = dict(fornecimento)
-    resposta["origem"] = dict(fornecimento["origem"])
-    for campo in ("preco", "quantidade_disponivel", "quantidade_reservada"):
-        resposta[campo] = numero_json(fornecimento[campo])
+    resposta["origem"] = copiar_origem(fornecimento["origem"])
+    resposta["preco"] = numero_json(fornecimento["preco"])
+    for campo in ("quantidade_disponivel", "quantidade_reservada"):
+        resposta[campo] = quantidade_json(fornecimento[campo])
     for campo in ("criado_em", "atualizado_em"):
         if isinstance(resposta[campo], datetime):
             resposta[campo] = instante(resposta[campo])
@@ -145,16 +155,17 @@ def create_app(event_bus: EventBus, clock: Clock, repositorio: RepositorioFornec
         preco = decimal_valido(corpo.get("preco"), minimo_exclusivo=False)  # RN-02: zero é permitido (RN-16 do Documento)
         if preco is None:
             raise ErroApi(422, "DADOS_INVALIDOS", "preco deve ser número maior ou igual a 0, com até 2 casas decimais e até 9999999999.99.")
-        quantidade = decimal_valido(corpo.get("quantidade_disponivel"), minimo_exclusivo=False)
+        quantidade = inteiro_valido(corpo.get("quantidade_disponivel"), minimo_exclusivo=False)
         if quantidade is None:
-            raise ErroApi(422, "DADOS_INVALIDOS", "quantidade_disponivel deve ser número maior ou igual a 0, com até 2 casas decimais e até 9999999999.99.")
-        origem = origem_valida(corpo.get("origem"))
-        if origem is None:
-            raise ErroApi(422, "DADOS_INVALIDOS", "origem deve ser objeto com cidade (1 a 255 caracteres) e uf (sigla de UF em maiúsculas).")
+            raise ErroApi(422, "DADOS_INVALIDOS", "quantidade_disponivel deve ser número inteiro maior ou igual a 0 e até 2147483647.")
         produto_id = produto_id.strip()
         produto = repositorio.obter_produto_referencia(produto_id)
         if produto is None or not produto["ativo"]:
             raise ErroApi(422, "PRODUTO_INEXISTENTE", f"Produto {produto_id} não é conhecido ou foi excluído.")
+        # A origem é o endereço principal da empresa no banco do grupo de BD; o campo origem do corpo é ignorado
+        origem = repositorio.origem_da_empresa(claims["tenant_id"])
+        if origem is None:
+            raise ErroApi(422, "EMPRESA_SEM_ENDERECO", "A empresa não tem endereço principal com cidade e UF cadastrado.")
         agora = agora_utc(clock)
         momento = instante(agora)
         fornecimento = {
@@ -164,7 +175,7 @@ def create_app(event_bus: EventBus, clock: Clock, repositorio: RepositorioFornec
             "unidade": produto["unidade"],
             "preco": preco,
             "quantidade_disponivel": quantidade,
-            "quantidade_reservada": ZERO,
+            "quantidade_reservada": 0,  # o modelo do grupo de BD não separa reserva: reservar já desconta do disponível
             "origem": origem,
             "criado_por_usuario_id": claims["sub"],
             "criado_em": momento,
@@ -173,6 +184,8 @@ def create_app(event_bus: EventBus, clock: Clock, repositorio: RepositorioFornec
         try:
             with repositorio.transacao():
                 repositorio.inserir_fornecimento(dict(fornecimento))
+        except ErroApi:
+            raise
         except Exception:
             logger.exception("falha ao gravar fornecimento", extra={"correlationId": correlation_id(request)})
             raise ErroApi(500, "ERRO_INTERNO", "Não foi possível gravar o fornecimento.")
@@ -182,7 +195,7 @@ def create_app(event_bus: EventBus, clock: Clock, repositorio: RepositorioFornec
             "produtoId": produto_id,
             "unidade": fornecimento["unidade"],
             "preco": numero_json(preco),
-            "quantidadeDisponivel": numero_json(quantidade),
+            "quantidadeDisponivel": quantidade,
             "origem": dict(origem),
             "criadoPor": {"empresaId": claims["tenant_id"], "usuarioId": claims["sub"]},
             "criadoEm": instante_evento(agora),
@@ -235,31 +248,31 @@ def create_app(event_bus: EventBus, clock: Clock, repositorio: RepositorioFornec
                 raise ErroApi(422, "DADOS_INVALIDOS", "preco deve ser número maior ou igual a 0, com até 2 casas decimais e até 9999999999.99.")
         repor = None
         if "repor" in corpo:
-            repor = decimal_valido(corpo["repor"])
+            repor = inteiro_valido(corpo["repor"])
             if repor is None:
-                raise ErroApi(422, "DADOS_INVALIDOS", "repor deve ser número maior que 0, com até 2 casas decimais e até 9999999999.99.")
+                raise ErroApi(422, "DADOS_INVALIDOS", "repor deve ser número inteiro maior que 0 e até 2147483647.")
         atual = repositorio.obter_fornecimento(fornecimento_id)
         if atual is None:
             raise ErroApi(404, "FORNECIMENTO_NAO_ENCONTRADO", f"Fornecimento {fornecimento_id} não cadastrado.")
         if atual["fornecedor_id"] != claims["tenant_id"]:
             raise ErroApi(403, "FORNECIMENTO_DE_OUTRA_EMPRESA", "Só o fornecedor dono da oferta pode alterá-la.")
-        if repor is not None and Decimal(str(atual["quantidade_disponivel"])) + repor > MAXIMO:
-            raise ErroApi(422, "DADOS_INVALIDOS", "A reposição deixaria a quantidade disponível acima de 9999999999.99.")
+        if repor is not None and int(atual["quantidade_disponivel"]) + repor > MAXIMO_QUANTIDADE:
+            raise ErroApi(422, "DADOS_INVALIDOS", "A reposição deixaria a quantidade disponível acima de 2147483647.")
         momento = agora_utc(clock)
-        movimentos: list[tuple[str, Decimal]] = []
+        movimentos: list[tuple[str, int]] = []
         alterado = None
         try:
             with repositorio.transacao():
                 if preco is not None:
                     alterado = repositorio.alterar_preco(fornecimento_id, preco, momento)
                 if repor is not None:
-                    alterado = repositorio.aplicar_movimento(fornecimento_id, repor, ZERO, momento)
+                    alterado = repositorio.aplicar_movimento(fornecimento_id, repor, momento)
                     movimentos.append(("REPOSICAO", repor))
                 if encerrar:
                     resultado = repositorio.zerar_disponivel(fornecimento_id, momento)
                     alterado = resultado[0] if resultado else None
-                    if resultado and resultado[1] > ZERO:
-                        movimentos.append(("ENCERRAMENTO", resultado[1]))
+                    if resultado and resultado[1] > 0:
+                        movimentos.append(("ENCERRAMENTO", int(resultado[1])))
                 if alterado is None:
                     raise RuntimeError(f"Fornecimento {fornecimento_id} não pôde ser alterado.")
         except Exception:
@@ -276,8 +289,8 @@ def create_app(event_bus: EventBus, clock: Clock, repositorio: RepositorioFornec
                 "produtoId": alterado["produto_id"],
                 "unidade": alterado["unidade"],
                 "preco": numero_json(alterado["preco"]),
-                "quantidadeDisponivel": numero_json(alterado["quantidade_disponivel"]),
-                "origem": dict(alterado["origem"]),
+                "quantidadeDisponivel": quantidade_json(alterado["quantidade_disponivel"]),
+                "origem": copiar_origem(alterado["origem"]),
                 "atualizadoPor": {"empresaId": claims["tenant_id"], "usuarioId": claims["sub"]},
                 "atualizadoEm": instante_evento(momento),
             })
@@ -404,31 +417,31 @@ def create_app(event_bus: EventBus, clock: Clock, repositorio: RepositorioFornec
 
     def validar_pedido_criado(payload: dict, mensagem: dict) -> None:
         exigir_textos(payload, ("pedidoId", "fornecimentoId", "produtoId", "fornecedorId", "status"))
-        if decimal_valido(payload.get("quantidade"), maximo=None) is None:
-            raise MensagemInvalida("payload.quantidade deve ser número maior que 0 com até 2 casas decimais.")
+        if inteiro_valido(payload.get("quantidade")) is None:
+            raise MensagemInvalida("payload.quantidade deve ser número inteiro maior que 0.")
 
-    def estoque_atualizado(fornecimento: dict, operacao: str, quantidade: Decimal, pedido_id: str | None) -> tuple[str, str, dict]:
+    def estoque_atualizado(fornecimento: dict, operacao: str, quantidade: int, pedido_id: str | None) -> tuple[str, str, dict]:
         return ("estoque_atualizado", fornecimento["fornecimento_id"], {
             "fornecimentoId": fornecimento["fornecimento_id"],
             "produtoId": fornecimento["produto_id"],
             "fornecedorId": fornecimento["fornecedor_id"],
             "operacao": operacao,
-            "quantidadeMovimentada": numero_json(quantidade),
-            "quantidadeDisponivel": numero_json(fornecimento["quantidade_disponivel"]),
-            "quantidadeReservada": numero_json(fornecimento["quantidade_reservada"]),
+            "quantidadeMovimentada": quantidade_json(quantidade),
+            "quantidadeDisponivel": quantidade_json(fornecimento["quantidade_disponivel"]),
+            "quantidadeReservada": quantidade_json(fornecimento["quantidade_reservada"]),
             "pedidoId": pedido_id,
             "atualizadoEm": instante_evento(agora_utc(clock)),
         })
 
     def processar_pedido_criado(mensagem: dict, payload: dict, correlacao: str):
         pedido_id, fornecimento_id = payload["pedidoId"], payload["fornecimentoId"]
-        quantidade = decimal_valido(payload["quantidade"], maximo=None)
+        quantidade = inteiro_valido(payload["quantidade"])
         if repositorio.obter_reserva(pedido_id, fornecimento_id) is not None:
             return []
         momento = agora_utc(clock)
         atual = repositorio.obter_fornecimento(fornecimento_id)
         if atual is not None:
-            atualizado = repositorio.aplicar_movimento(fornecimento_id, -quantidade, quantidade, momento)
+            atualizado = repositorio.aplicar_movimento(fornecimento_id, -quantidade, momento)
             if atualizado is not None:
                 repositorio.salvar_reserva({
                     "pedido_id": pedido_id, "fornecimento_id": fornecimento_id, "quantidade": quantidade,
@@ -438,8 +451,8 @@ def create_app(event_bus: EventBus, clock: Clock, repositorio: RepositorioFornec
         recusa = {
             "pedidoId": pedido_id,
             "fornecimentoId": fornecimento_id,
-            "quantidadeSolicitada": numero_json(quantidade),
-            "quantidadeDisponivel": None if atual is None else numero_json(atual["quantidade_disponivel"]),
+            "quantidadeSolicitada": quantidade,
+            "quantidadeDisponivel": None if atual is None else quantidade_json(atual["quantidade_disponivel"]),
             "motivo": "FORNECIMENTO_INEXISTENTE" if atual is None else "ESTOQUE_INSUFICIENTE",
             "recusadoEm": instante_evento(momento),
         }
@@ -456,18 +469,19 @@ def create_app(event_bus: EventBus, clock: Clock, repositorio: RepositorioFornec
         momento = agora_utc(clock)
         if status == STATUS_CANCELADO and reserva is None:
             repositorio.salvar_reserva({
-                "pedido_id": pedido_id, "fornecimento_id": fornecimento_id, "quantidade": ZERO,
+                "pedido_id": pedido_id, "fornecimento_id": fornecimento_id, "quantidade": 0,
                 "situacao": "CANCELADA_SEM_RESERVA", "criado_em": instante(momento), "atualizado_em": instante(momento),
             })
             return []
         if reserva is None or reserva["situacao"] != "RESERVADA" or status not in (STATUS_CANCELADO, STATUS_VENDA_CONCLUIDA):
             return []
-        quantidade = Decimal(str(reserva["quantidade"]))
+        quantidade = int(reserva["quantidade"])
+        # A reserva já descontou do disponível: liberar devolve, baixar não muda o saldo
         if status == STATUS_CANCELADO:
             delta_disponivel, nova_situacao, operacao = quantidade, "LIBERADA", "LIBERACAO"
         else:
-            delta_disponivel, nova_situacao, operacao = ZERO, "BAIXADA", "BAIXA"
-        atualizado = repositorio.aplicar_movimento(fornecimento_id, delta_disponivel, -quantidade, momento)
+            delta_disponivel, nova_situacao, operacao = 0, "BAIXADA", "BAIXA"
+        atualizado = repositorio.aplicar_movimento(fornecimento_id, delta_disponivel, momento)
         if atualizado is None:
             raise RuntimeError(f"Reserva de {pedido_id} inconsistente com o saldo do fornecimento {fornecimento_id}.")
         repositorio.salvar_reserva({**reserva, "situacao": nova_situacao, "atualizado_em": instante(momento)})

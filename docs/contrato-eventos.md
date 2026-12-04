@@ -1,12 +1,14 @@
 # Contrato de Eventos
 
 **Grupo:** Fornecimento e Produtos (`produtos-service` e `fornecimentos-service`)
-**Versão:** 2.7 (proposta para revisão dos grupos que integram com a gente)
-**Data:** 29/11/2026 (versão 1.0: 26/10/2026)
+**Versão:** 2.8 (proposta para revisão dos grupos que integram com a gente)
+**Data:** 04/12/2026 (versão 1.0: 26/10/2026)
 
 Este documento define o conteúdo dos eventos que o grupo publica e o que o grupo precisa receber dos eventos que consome. Ele complementa o catálogo do kit de infraestrutura (`CONTRACTS.md`, commit `630515c`), que define tópicos, chaves e envelope, mas não o `payload`.
 
 Cada evento tem um JSON Schema em [`contratos/schemas/`](contratos/schemas/) e um exemplo válido em [`contratos/exemplos/`](contratos/exemplos/). Os grupos podem usar os schemas para validar automaticamente o que publicam e o que recebem.
+
+> **Mudança na versão 2.8 (04/12/2026):** com o banco do grupo de BD, as quantidades são inteiras e `quantidadeReservada` é sempre 0. Um `pedido_criado` com `quantidade` fracionada (ex.: 5.5) vai para a `fornecimentos.dlt`; 5.0 continua aceito. Detalhes no histórico (seção 6).
 
 ---
 
@@ -294,3 +296,4 @@ Depois de 3 tentativas com espera de 1, 2 e 4 segundos, a mensagem vai para `pro
 | 2.5 | 23/11/2026 | Consumidores atualizados a partir das especificações do grupo de Mercado, Negociação/Leilão e Pedidos: `pedidos-service` consome `produto_cadastrado`, `produto_atualizado`, `fornecimento_criado`, `estoque_atualizado` e `reserva_estoque_recusada`; `mercado-service` confirmado em `fornecimento_atualizado` e `produto_atualizado`; a Negociação/Leilão não consome os nossos eventos. Uso do `grupoId` na v1: nenhum (DG-54 do Mercado). Nenhum schema muda |
 | 2.6 | 26/11/2026 | Instantes dos eventos com milissegundos (seção 1). No teste no kit com o `mercado-service`, a liberação de uma reserva, a reposição e a mudança de preço publicadas no mesmo segundo chegaram com o mesmo instante, e o Mercado, que só aplica instante maior que o último, ficou com o estoque antigo (100 em vez de 120). Corrigido nos dois serviços (ESP-PRD-001 2.4, ESP-FRN-001 2.3). Nenhum schema muda |
 | 2.7 | 29/11/2026 | Resposta do grupo de Compra e Demanda: contrato v2.6 aprovado; `demanda-service` consome `produto_excluido` e, opcionalmente, `produto_atualizado`, e não consome `estoque_atualizado` (seções 2.2, 2.4 e 5). Nenhum schema muda |
+| 2.8 | 04/12/2026 | Adaptação ao banco do grupo de BD (issue #52). Quantidades passam a ser inteiras: `quantidadeDisponivel`, `quantidadeMovimentada`, `quantidadeReservada` e `quantidadeSolicitada` saem sem casas decimais, e o `pedido_criado` com `quantidade` fracionada vai para a DLT. `quantidadeReservada` é sempre 0 (a reserva desconta do disponível). A `origem` vem do endereço principal da empresa. Os schemas continuam válidos (inteiro é `number`). **Afeta Mercado e Pedidos** |

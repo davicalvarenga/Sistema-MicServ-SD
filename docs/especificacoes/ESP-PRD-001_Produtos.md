@@ -1,11 +1,17 @@
 # ESP-PRD-001 — Especificação de Requisitos: Serviço de Produtos
 
+> **Versão 2.7 (04/12/2026): adaptação ao banco do grupo de BD.** Esta seção vale sobre o restante do texto onde houver conflito. Detalhes em [`docs/banco/README.md`](../banco/README.md).
+> - `nome` tem de 2 a 150 caracteres (`VARCHAR(150)` em `public.produto`).
+> - `peso_unitario_kg`, `cadastrado_por_empresa_id`, `cadastrado_por_usuario_id`, `cadastrado_em` e `atualizado_em` continuam aceitos e saem nos eventos, mas não ficam guardados: voltam `null` na consulta e na listagem. A listagem ordena por nome.
+> - "Com movimentação" passa a ser calculado: produto referenciado em `fornecimento`, `demanda`, `pedido` ou `processo_negociacao`. O `fornecimento_criado` continua consumido, mas não grava nada.
+> - Sem outbox: os eventos vão direto ao Kafka depois do commit.
+
 ## 0. Metadados
 
 | Campo | Valor |
 |---|---|
 | Identificador | ESP-PRD-001 |
-| Versão | 2.6 |
+| Versão | 2.7 |
 | Status | Rascunho |
 | Serviço / Bounded context | Microsserviço 2, Produtos (`produtos-service`, Portal B2B Distribuído) |
 | Autores (PO / Dev / QA) | Grupo de Fornecimento e Produtos: Daniel Carvalho Coutinho, Davi Coelho de Alvarenga, Gabriel Vicentte dos Santos Ferreira, Rafael de Castro Noleto. QA: Grupo de Teste |
@@ -900,4 +906,5 @@ Exceções justificadas à regra de um cenário de erro por RF: nenhuma. Atribut
 | 2.4 | 2026-11-26 | Grupo de Fornecimento e Produtos | Instante de evento com milissegundos (glossário, §7.4; CA-12, CA-33, CA-34 e exemplo ajustados). Motivo: o Mercado e o Fornecimentos descartam um evento de produto com o mesmo instante do anterior, o que acontecia com duas mudanças no mesmo segundo (teste no kit com o `mercado-service`, 26/11/2026). Mudança compatível: o schema já aceitava frações. |
 | 2.5 | 2026-11-26 | Grupo de Fornecimento e Produtos | Respostas do professor (26/11/2026): qualquer empresa altera ou exclui produto sem movimentação (RN-10; código `PRODUTO_DE_OUTRA_EMPRESA` removido; CA-36 ajustado); `TENANT_ADMIN` cadastra, altera e exclui (RN-01, API-04, API-07, API-08; CA-03 ajustado); CA-41 novo; Q-04 e Q-12 respondidas. **Mudança de comportamento:** respostas que eram 403 passam a 200, 201 ou 204. |
 | 2.6 | 2026-11-30 | Grupo de Fornecimento e Produtos | Observabilidade AWS (`docs/GUIA-OBSERVABILIDADE-GRUPOS.md` do kit, RNF-27/31/32): `GET /metrics` (CA-22) passa a expor `http_requests_total` com labels `service`, `method`, `path` (template da rota) e `status_code`, além do histograma `http_request_duration_seconds`; requisições HTTP passam a emitir log JSON com `correlationId` em `stdout`; camada de adaptadores ganha OpenTelemetry (OTLP → AWS X-Ray) e propagação W3C `traceparent` no Kafka e no outbox. |
+| 2.7 | 2026-12-04 | Grupo de Fornecimento e Produtos | Adaptação ao `public` do grupo de BD (DR-BD-002, issue #52): nome até 150 caracteres, peso, autor e datas sem armazenamento (`null` na leitura), movimentação calculada pelas referências, categorias em `categoria_produto`, sem outbox. Resumo no início do documento. **Mudança incompatível:** a consulta deixa de devolver peso, autor e datas. |
 | 2.6 | 2026-11-29 | Grupo de Fornecimento e Produtos | Consumidores da Demanda na seção 2.2 e no diagrama (resposta de Compra e Demanda, 29/11/2026). Sem mudança de regra, API ou evento. |

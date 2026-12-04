@@ -33,11 +33,11 @@ env:
 
 jobs:
   testes:
-    name: Testes de conformidade, observabilidade e PostgreSQL 16
+    name: Testes de conformidade, observabilidade e PostgreSQL 17
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17.6
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
         ports: ["5432:5432"]
@@ -54,18 +54,16 @@ jobs:
           python-version: "3.12"
       - name: Instalar dependências
         run: pip install -r requirements-dev.txt
-      - name: Baixar o script do banco do kit de infraestrutura
-        # Kit fixado no commit 0db9f36 (30/11/2026), o último com database/01-init.sql e já com os nossos 4 tópicos.
-        # No 9d0f36c (01/12/2026), o banco do kit passou a ser o do grupo de Banco (schema public) e o
-        # 01-init.sql virou 01-init.legacy.sql; os nossos schemas e a role portal_ddl deixaram de ser criados.
+      - name: Baixar o SQL do banco do grupo de BD
+        # Mesmo SQL do RDS (zzMaverick/BDSD, commit a547975 de 03/12/2026); os testes de banco criam o public com ele
         run: |
-          git init -q "$RUNNER_TEMP/kit"
-          git -C "$RUNNER_TEMP/kit" fetch -q --depth 1 https://github.com/Printf-PedroCardoso/portal-b2b-kit-infra 0db9f364229480fb524744337e370dcff5b42a24
-          git -C "$RUNNER_TEMP/kit" checkout -q FETCH_HEAD
+          git init -q "$RUNNER_TEMP/bdsd"
+          git -C "$RUNNER_TEMP/bdsd" fetch -q --depth 1 https://github.com/zzMaverick/BDSD a547975188707517ef68bc4df4fa25acf4d6974e
+          git -C "$RUNNER_TEMP/bdsd" checkout -q FETCH_HEAD
       - name: Executar suíte completa de testes
         env:
           PG_ADMIN_DSN: host=localhost port=5432 dbname=postgres user=postgres
-          KIT_INIT_SQL: ${{ runner.temp }}/kit/database/01-init.sql
+          BDSD_DIR: ${{ runner.temp }}/bdsd
         run: python -m pytest -v
 
   build-and-deploy:

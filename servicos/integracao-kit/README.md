@@ -2,11 +2,11 @@
 
 Como rodar o `produtos-service` e o `fornecimentos-service` dentro do kit de infraestrutura da turma ([`Printf-PedroCardoso/portal-b2b-kit-infra`](https://github.com/Printf-PedroCardoso/portal-b2b-kit-infra), commit `90085b3`; o passo a passo foi executado no `b23af3b`), com duas instâncias de cada serviço, o PostgreSQL e o Redpanda do kit.
 
-> **Atenção (01/12/2026):** no commit `9d0f36c`, o banco local do kit passou a ser o modelo do grupo de Banco de Dados (DR-BD-002, schema `public`), e o `database/01-init.sql` virou `01-init.legacy.sql`. Esse banco não cria os schemas `produtos` e `fornecimentos` nem a role `portal_ddl`, de que a nossa proposta de DDL precisa. Use o kit até o commit `0db9f36` (`git checkout 0db9f36`), o mesmo que o nosso CI usa, até a Infraestrutura voltar a criar os schemas por serviço. O SQL do grupo de Banco aplicado junto com o `01-init.sql` não atrapalha os nossos serviços (ADR-024 do Relatório Técnico).
+> **Banco (04/12/2026):** os serviços passaram a usar as tabelas do `public` do grupo de Banco de Dados, o mesmo banco que o kit cria desde o commit `9d0f36c`. Não é mais preciso fixar o kit no `0db9f36` nem aplicar a nossa proposta de DDL.
 
 | Arquivo | Para que serve |
 |---|---|
-| [`docker-compose.override.yml`](docker-compose.override.yml) | Troca o build dos contêineres `app1-produtos`, `app2-produtos`, `app1-fornecimentos` e `app2-fornecimentos` do kit pelos nossos serviços, passa as variáveis de que eles precisam e aplica a [proposta de DDL](../../docs/banco/README.md) na primeira inicialização do banco. Não altera nenhum arquivo do kit |
+| [`docker-compose.override.yml`](docker-compose.override.yml) | Troca o build dos contêineres `app1-produtos`, `app2-produtos`, `app1-fornecimentos` e `app2-fornecimentos` do kit pelos nossos serviços, passa as variáveis de que eles precisam Não altera nenhum arquivo do kit |
 | [`docker-compose.teste-local.yml`](docker-compose.teste-local.yml) | Contorno **opcional e só para teste local** do defeito K12 do kit (seção "Problemas encontrados no kit") |
 | [`teste_fumaca.py`](teste_fumaca.py) | Teste de ponta a ponta: HTTP nas quatro instâncias, Redpanda, PostgreSQL e token RS256 validado por JWKS |
 
@@ -46,7 +46,7 @@ EOF
 F="-f docker-compose.yml -f ../Sistema-MicServ-SD/servicos/integracao-kit/docker-compose.override.yml -f ../Sistema-MicServ-SD/servicos/integracao-kit/docker-compose.teste-local.yml"
 ```
 
-**3. Banco, Redpanda e tópicos.** O banco aplica o `01-init.sql` do kit e, depois, a nossa proposta de DDL. O script de tópicos do kit só funciona com os três brokers no ar (K15), por isso o `until` espera o `rp-2` aparecer. Mesmo assim, em 23/11/2026 os dois primeiros tópicos da lista (`empresa_cadastrada` e `produto_cadastrado`) não foram criados na primeira execução; por isso o script roda duas vezes, e a segunda cria o que faltou. Os tópicos `reserva_estoque_recusada`, `produto_atualizado`, `produto_excluido` e `fornecimento_atualizado` ainda não estão no script do kit (K14) e precisam ser criados à parte.
+**3. Banco, Redpanda e tópicos.** O banco é o do grupo de BD, criado pelo próprio kit. O script de tópicos do kit só funciona com os três brokers no ar (K15), por isso o `until` espera o `rp-2` aparecer. Mesmo assim, em 23/11/2026 os dois primeiros tópicos da lista (`empresa_cadastrada` e `produto_cadastrado`) não foram criados na primeira execução; por isso o script roda duas vezes, e a segunda cria o que faltou. Os tópicos `reserva_estoque_recusada`, `produto_atualizado`, `produto_excluido` e `fornecimento_atualizado` ainda não estão no script do kit (K14) e precisam ser criados à parte.
 
 ```bash
 docker compose $F up -d pg-primary rp-0 rp-1 rp-2
@@ -141,7 +141,7 @@ O workflow roda os testes, constrói a imagem e a varre com o Trivy: qualquer vu
 **O que depende da Infraestrutura antes do primeiro deploy:**
 
 1. Cadastrar os Secrets `AWS_ACCESS_KEY_ID` e `AWS_SECRET_ACCESS_KEY` neste repositório. Para isso, o dono do repositório adiciona `Printf-PedroCardoso` como colaborador.
-2. Criar as nossas tabelas no RDS. Pela decisão do professor (30/11/2026), o RDS só muda por migração do repositório do grupo de Banco de Dados (`zzMaverick/BDSD`). Em 01/12/2026 a Infraestrutura zerou o RDS e o recriou só com o baseline do BDSD, então os nossos schemas não existem lá até a migração [`02-migracao-produtos-fornecimentos.sql`](../../docs/banco/02-migracao-produtos-fornecimentos.sql) (versão 1.1) entrar em `migrations/` do BDSD; o GitHub Actions deles aplica no RDS. Os serviços usam só DML (`svc_produtos` e `svc_fornecimentos`) e não criam tabelas; sem o DDL, o `/health/ready` responde 200, mas o cadastro falha.
+2. Banco do RDS: os serviços usam as tabelas do `public` (adaptação de 04/12/2026, issue #52). O cadastro de fornecimento ainda depende do grupo de BD aceitar `negociacao_id` nulo e criar `processed_events` ([zzMaverick/BDSD#7](https://github.com/zzMaverick/BDSD/issues/7)); até lá ele responde 503 `CADASTRO_INDISPONIVEL`.
 3. Criar no Redpanda da AWS os tópicos `reserva_estoque_recusada`, `produto_atualizado`, `produto_excluido` e `fornecimento_atualizado` (K14), com 3 partições.
 
 **Autenticação.** Enquanto o serviço de Autenticação não estiver no ar na AWS, a rota do JWKS não responde, e as rotas autenticadas dos nossos serviços respondem 503 `DEPENDENCIA_INDISPONIVEL`. `/health` e `/health/ready` não exigem token.

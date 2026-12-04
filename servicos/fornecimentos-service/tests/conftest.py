@@ -72,6 +72,9 @@ class FakeRepoFornecimentos:
         self.falhar_insercao = False
         self.falhar_movimento = False
         self.pronto = True
+        # Endereço principal das empresas (public.endereco); quem não está aqui usa a origem padrão
+        self.origens = {}
+        self.sem_endereco = set()
 
     @contextmanager
     def transacao(self):
@@ -95,6 +98,11 @@ class FakeRepoFornecimentos:
     def obter_produto_referencia(self, produto_id):
         return copy.deepcopy(self.estado["produtos"].get(produto_id))
 
+    def origem_da_empresa(self, empresa_id):
+        if empresa_id in self.sem_endereco:
+            return None
+        return copy.deepcopy(self.origens.get(empresa_id, {"cidade": "Goiânia", "uf": "GO"}))
+
     def inserir_fornecimento(self, fornecimento):
         if self.falhar_insercao:
             raise RuntimeError("banco indisponível")
@@ -109,8 +117,8 @@ class FakeRepoFornecimentos:
         itens.sort(key=lambda f: (f["criado_em"], f["fornecimento_id"]))
         return copy.deepcopy(itens[offset:offset + limite]), len(itens)
 
-    def aplicar_movimento(self, fornecimento_id, delta_disponivel, delta_reservada, atualizado_em):
-        assert isinstance(delta_disponivel, Decimal) and isinstance(delta_reservada, Decimal)
+    def aplicar_movimento(self, fornecimento_id, delta_disponivel, atualizado_em):
+        assert isinstance(delta_disponivel, int)
         if self.falhar_movimento:
             raise RuntimeError("falha no banco durante o movimento")
         with self.trava:
@@ -118,10 +126,9 @@ class FakeRepoFornecimentos:
             if f is None:
                 return None
             disponivel = f["quantidade_disponivel"] + delta_disponivel
-            reservada = f["quantidade_reservada"] + delta_reservada
-            if disponivel < 0 or reservada < 0:
+            if disponivel < 0:
                 return None
-            f.update(quantidade_disponivel=disponivel, quantidade_reservada=reservada, atualizado_em=atualizado_em)
+            f.update(quantidade_disponivel=disponivel, atualizado_em=atualizado_em)
             return copy.deepcopy(f)
 
     def alterar_preco(self, fornecimento_id, preco, atualizado_em):
@@ -139,7 +146,7 @@ class FakeRepoFornecimentos:
             if f is None:
                 return None
             havia = f["quantidade_disponivel"]
-            f.update(quantidade_disponivel=Decimal("0"), atualizado_em=atualizado_em)
+            f.update(quantidade_disponivel=0, atualizado_em=atualizado_em)
             return copy.deepcopy(f), havia
 
     def obter_reserva(self, pedido_id, fornecimento_id):
@@ -228,5 +235,5 @@ def entregar(amb, topico, mensagem):
 def gravar_fornecimento(amb, disponivel, reservada=0, fid="FORN-1", produto_id="PROD-1", criado_em="2026-10-26T14:00:00Z"):
     amb.repo.estado["fornecimentos"][fid] = {
         "fornecimento_id": fid, "fornecedor_id": "EMP-34", "produto_id": produto_id, "unidade": "L",
-        "preco": Decimal("5.5"), "quantidade_disponivel": Decimal(str(disponivel)), "quantidade_reservada": Decimal(str(reservada)),
+        "preco": Decimal("5.5"), "quantidade_disponivel": int(disponivel), "quantidade_reservada": int(reservada),
         "origem": {"cidade": "Goiânia", "uf": "GO"}, "criado_por_usuario_id": "USR-7", "criado_em": criado_em, "atualizado_em": criado_em}

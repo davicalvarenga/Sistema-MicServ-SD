@@ -52,6 +52,9 @@ TITULOS = {
     "PAGINACAO_INVALIDA": "Paginação Inválida",
     "ERRO_INTERNO": "Erro Interno",
     "DEPENDENCIA_INDISPONIVEL": "Dependência Indisponível",
+    "EMPRESA_SEM_ENDERECO": "Empresa sem Endereço",
+    "EMPRESA_NAO_CADASTRADA": "Empresa Não Cadastrada",
+    "CADASTRO_INDISPONIVEL": "Cadastro Indisponível",
 }
 
 ROTAS_PUBLICAS = ("/health", "/health/ready", "/metrics", "/docs", "/openapi.json", "/docs/oauth2-redirect")

@@ -1,40 +1,64 @@
-"""Porta RepositorioFornecimentos sobre o schema `fornecimentos` do PostgreSQL 16.
+"""Porta RepositorioFornecimentos sobre o banco do grupo de BD (zzMaverick/BDSD, tabelas do public).
 
 Conecta com o usuário svc_fornecimentos (RNF-24) e no máximo 5 conexões (RNF-23).
 `transacao()` prende uma conexão à thread atual: todas as chamadas feitas dentro do
 mesmo `with` usam a mesma transação, confirmada no fim ou desfeita em exceção.
-`aplicar_movimento` é o UPDATE condicional do ADR-006, que garante saldo não negativo
-mesmo com duas instâncias do serviço. Depende da proposta de DDL em docs/banco/.
+
+Como o modelo do grupo de BD guarda o fornecimento:
+- public.fornecimento tem preço, quantidade disponível (INT) e ativo; não tem reserva, origem nem datas;
+- a unidade vem de public.produto e a origem do endereço principal da empresa (public.endereco);
+- reservar desconta direto do disponível (UPDATE condicional, saldo nunca negativo).
+
+O que ainda depende do grupo de BD (zzMaverick/BDSD#7):
+- negociacao_id é NOT NULL: até aceitar nulo, o cadastro responde 503 CADASTRO_INDISPONIVEL;
+- public.processed_events (servico, event_id): sem ela não há deduplicação de eventos (CT-E04)
+  nem registro das reservas. Quando existir, as reservas ficam nela como "res:<pedido>:<situação>:<quantidade>".
 """
 
+import logging
 import threading
+import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import Decimal
 
+from psycopg2 import errors
 from psycopg2.pool import ThreadedConnectionPool
 
-COLUNAS_FORNECIMENTO = ("id, fornecedor_id, produto_id, unidade, preco, quantidade_disponivel, quantidade_reservada, "
-                        "origem, origem_uf, criado_por_usuario_id, criado_em, atualizado_em")
+from app.http_comum import ErroApi
+
+logger = logging.getLogger(__name__)
+
+SERVICO = "fornecimentos-service"
+SITUACOES = {"RESERVADA": "R", "LIBERADA": "L", "BAIXADA": "B", "CANCELADA_SEM_RESERVA": "C"}
+SITUACAO_POR_CODIGO = {codigo: nome for nome, codigo in SITUACOES.items()}
+
+SELECT = ("SELECT f.id::text, f.fornecedor_id::text, f.produto_id::text, p.unidade_medida, f.preco_unitario, "
+          "f.quantidade_disponivel, e.cidade, e.estado "
+          "FROM public.fornecimento f JOIN public.produto p ON p.id = f.produto_id "
+          "LEFT JOIN LATERAL (SELECT cidade, estado FROM public.endereco WHERE empresa_id = f.fornecedor_id AND principal "
+          "ORDER BY id LIMIT 1) e ON TRUE")
 
 
-def _instante(momento: datetime) -> str:
-    return momento.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def _uuid(valor) -> str | None:
+    try:
+        return str(uuid.UUID(str(valor)))
+    except ValueError:
+        return None
 
 
-def _instante_evento(momento: datetime) -> str:
-    """Versão do último evento de produto aplicado, com milissegundos, como o instante dos eventos."""
-    momento = momento.astimezone(timezone.utc)
-    return momento.strftime("%Y-%m-%dT%H:%M:%S.") + f"{momento.microsecond // 1000:03d}Z"
+def _origem(cidade, uf) -> dict | None:
+    if not cidade or not uf:
+        return None
+    return {"cidade": cidade.strip(), "uf": uf.strip().upper()}
 
 
 def _fornecimento(linha) -> dict:
     return {
         "fornecimento_id": linha[0], "fornecedor_id": linha[1], "produto_id": linha[2], "unidade": linha[3],
-        "preco": linha[4], "quantidade_disponivel": linha[5], "quantidade_reservada": linha[6],
-        # A coluna origem do kit guarda a cidade; origem_uf foi acrescentada pela proposta de DDL v1.2
-        "origem": {"cidade": linha[7], "uf": linha[8]},
-        "criado_por_usuario_id": linha[9], "criado_em": _instante(linha[10]), "atualizado_em": _instante(linha[11]),
+        "preco": linha[4], "quantidade_disponivel": linha[5], "quantidade_reservada": 0,
+        "origem": _origem(linha[6], linha[7]),
+        "criado_por_usuario_id": None, "criado_em": None, "atualizado_em": None,
     }
 
 
@@ -42,11 +66,7 @@ class RepositorioFornecimentosPostgres:
     def __init__(self, dsn: str, max_conexoes: int = 5):
         self._pool = ThreadedConnectionPool(1, max_conexoes, dsn)
         self._local = threading.local()
-
-    @property
-    def pool(self) -> ThreadedConnectionPool:
-        """Pool compartilhado com o BarramentoOutbox, para respeitar o limite de conexões (RNF-23)."""
-        return self._pool
+        self._tem_processed_events = False
 
     @contextmanager
     def transacao(self):
@@ -85,97 +105,144 @@ class RepositorioFornecimentosPostgres:
             if avulsa:
                 self._pool.putconn(conexao)
 
+    # ------------------------------------------------ processed_events (CT-E04)
+
+    def _processed_events(self) -> bool:
+        """Confere se o grupo de BD já criou a tabela; depois de achar, não consulta de novo."""
+        if not self._tem_processed_events:
+            self._tem_processed_events = self._executar(
+                "SELECT to_regclass('public.processed_events') IS NOT NULL", buscar="um")[0]
+            if not self._tem_processed_events:
+                logger.warning("public.processed_events não existe: eventos sem deduplicação e reservas sem registro")
+        return self._tem_processed_events
+
     def evento_processado(self, event_id: str) -> bool:
-        return self._executar("SELECT 1 FROM fornecimentos.processed_events WHERE event_id = %s", (event_id,), "um") is not None
+        if not self._processed_events():
+            return False
+        return self._executar("SELECT 1 FROM public.processed_events WHERE servico = %s AND event_id = %s",
+                              (SERVICO, event_id), "um") is not None
 
     def registrar_evento_processado(self, event_id: str) -> None:
-        self._executar("INSERT INTO fornecimentos.processed_events (event_id) VALUES (%s) ON CONFLICT DO NOTHING", (event_id,))
+        if self._processed_events():
+            self._executar("INSERT INTO public.processed_events (servico, event_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                           (SERVICO, event_id))
+
+    def obter_reserva(self, pedido_id: str, fornecimento_id: str) -> dict | None:
+        if not self._processed_events():
+            return None
+        linha = self._executar("SELECT event_id FROM public.processed_events WHERE servico = %s AND starts_with(event_id, %s)",
+                               (SERVICO, f"res:{pedido_id}:"), "um")
+        if linha is None:
+            return None
+        situacao, quantidade = linha[0][len(f"res:{pedido_id}:"):].split(":")
+        return {"pedido_id": pedido_id, "fornecimento_id": fornecimento_id, "quantidade": int(quantidade),
+                "situacao": SITUACAO_POR_CODIGO[situacao], "criado_em": None, "atualizado_em": None}
+
+    def salvar_reserva(self, reserva: dict) -> None:
+        if not self._processed_events():
+            logger.warning(f"reserva do pedido {reserva['pedido_id']} sem registro (falta public.processed_events)")
+            return
+        prefixo = f"res:{reserva['pedido_id']}:"
+        chave = f"{prefixo}{SITUACOES[reserva['situacao']]}:{int(reserva['quantidade'])}"
+        if len(chave) > 64:
+            raise ValueError(f"pedidoId longo demais para registrar a reserva: {reserva['pedido_id']}")
+        self._executar("DELETE FROM public.processed_events WHERE servico = %s AND starts_with(event_id, %s)", (SERVICO, prefixo))
+        self._executar("INSERT INTO public.processed_events (servico, event_id) VALUES (%s, %s)", (SERVICO, chave))
+
+    # ------------------------------------------------ produtos (tabela compartilhada)
 
     def salvar_produto_referencia(self, produto: dict) -> None:
-        self._executar(
-            "INSERT INTO fornecimentos.produto_referencia (id, nome, unidade, tipo_transporte, ativo, versao_evento) "
-            "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET nome = EXCLUDED.nome, unidade = EXCLUDED.unidade, "
-            "tipo_transporte = EXCLUDED.tipo_transporte, ativo = EXCLUDED.ativo, versao_evento = EXCLUDED.versao_evento, "
-            "atualizado_em = CURRENT_TIMESTAMP",
-            (produto["produto_id"], produto["nome"], produto["unidade"], produto["tipo_transporte"], produto["ativo"],
-             produto["versao_evento"]))
+        """Nada a gravar: o produto já está em public.produto, gravado pelo produtos-service."""
 
     def obter_produto_referencia(self, produto_id: str) -> dict | None:
-        linha = self._executar("SELECT id, nome, unidade, tipo_transporte, ativo, versao_evento FROM fornecimentos.produto_referencia "
-                               "WHERE id = %s", (produto_id,), "um")
+        pid = _uuid(produto_id)
+        if pid is None:
+            return None
+        linha = self._executar("SELECT id::text, nome, unidade_medida, tipo_transporte_necessario, ativo FROM public.produto "
+                               "WHERE id = %s", (pid,), "um")
         if linha is None:
             return None
         return {"produto_id": linha[0], "nome": linha[1], "unidade": linha[2], "tipo_transporte": linha[3], "ativo": linha[4],
-                "versao_evento": _instante_evento(linha[5])}
+                "versao_evento": ""}
+
+    # ------------------------------------------------ fornecimentos
+
+    def origem_da_empresa(self, empresa_id: str) -> dict | None:
+        eid = _uuid(empresa_id)
+        if eid is None:
+            return None
+        linha = self._executar("SELECT cidade, estado FROM public.endereco WHERE empresa_id = %s AND principal ORDER BY id LIMIT 1",
+                               (eid,), "um")
+        return _origem(*linha) if linha else None
 
     def inserir_fornecimento(self, fornecimento: dict) -> None:
-        self._executar(
-            f"INSERT INTO fornecimentos.fornecimento ({COLUNAS_FORNECIMENTO}) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-            (fornecimento["fornecimento_id"], fornecimento["fornecedor_id"], fornecimento["produto_id"], fornecimento["unidade"],
-             fornecimento["preco"], fornecimento["quantidade_disponivel"], fornecimento["quantidade_reservada"],
-             fornecimento["origem"]["cidade"], fornecimento["origem"]["uf"],
-             fornecimento["criado_por_usuario_id"], fornecimento["criado_em"], fornecimento["atualizado_em"]))
+        if _uuid(fornecimento["fornecedor_id"]) is None:
+            raise ErroApi(422, "EMPRESA_NAO_CADASTRADA", f"Empresa {fornecimento['fornecedor_id']} não está cadastrada.")
+        try:
+            self._executar(
+                "INSERT INTO public.fornecimento (id, negociacao_id, fornecedor_id, produto_id, preco_unitario, quantidade_disponivel) "
+                "VALUES (%s, NULL, %s, %s, %s, %s)",
+                (fornecimento["fornecimento_id"], fornecimento["fornecedor_id"], fornecimento["produto_id"],
+                 fornecimento["preco"], fornecimento["quantidade_disponivel"]))
+        except errors.NotNullViolation as erro:
+            if erro.diag.column_name == "negociacao_id":
+                raise ErroApi(503, "CADASTRO_INDISPONIVEL", "O banco ainda exige negociacao_id no fornecimento; "
+                                                            "a mudança foi pedida ao grupo de BD (zzMaverick/BDSD#7).")
+            raise
+        except errors.ForeignKeyViolation as erro:
+            if erro.diag.constraint_name == "fk_fornecimento_fornecedor":
+                raise ErroApi(422, "EMPRESA_NAO_CADASTRADA", f"Empresa {fornecimento['fornecedor_id']} não está cadastrada.")
+            if erro.diag.constraint_name == "fk_fornecimento_produto":
+                raise ErroApi(422, "PRODUTO_INEXISTENTE", f"Produto {fornecimento['produto_id']} não é conhecido ou foi excluído.")
+            raise
 
     def obter_fornecimento(self, fornecimento_id: str) -> dict | None:
-        linha = self._executar(f"SELECT {COLUNAS_FORNECIMENTO} FROM fornecimentos.fornecimento WHERE id = %s", (fornecimento_id,), "um")
+        fid = _uuid(fornecimento_id)
+        if fid is None:
+            return None
+        linha = self._executar(f"{SELECT} WHERE f.id = %s AND f.ativo", (fid,), "um")
         return _fornecimento(linha) if linha else None
 
     def listar_fornecimentos(self, produto_id: str | None, offset: int, limite: int,
                              incluir_zeradas_de: tuple[str, ...] = ()) -> tuple[list[dict], int]:
         # Oferta com disponível zero ou preço zero só aparece para o próprio fornecedor (RN-18 da ESP-FRN-001)
-        condicoes = ["((quantidade_disponivel > 0 AND preco > 0) OR fornecedor_id = ANY(%s))"]
+        condicoes = ["f.ativo", "((f.quantidade_disponivel > 0 AND f.preco_unitario > 0) OR f.fornecedor_id::text = ANY(%s))"]
         parametros: tuple = (list(incluir_zeradas_de),)
         if produto_id is not None:
-            condicoes.append("produto_id = %s")
+            condicoes.append("f.produto_id::text = %s")
             parametros += (produto_id,)
         filtro = "WHERE " + " AND ".join(condicoes)
-        linhas = self._executar(f"SELECT {COLUNAS_FORNECIMENTO} FROM fornecimentos.fornecimento {filtro} "
-                                "ORDER BY criado_em, id LIMIT %s OFFSET %s", parametros + (limite, offset), "todos")
-        total = self._executar(f"SELECT count(*) FROM fornecimentos.fornecimento {filtro}", parametros, "um")[0]
+        linhas = self._executar(f"{SELECT} {filtro} ORDER BY f.id LIMIT %s OFFSET %s", parametros + (limite, offset), "todos")
+        total = self._executar(f"SELECT count(*) FROM public.fornecimento f {filtro}", parametros, "um")[0]
         return [_fornecimento(linha) for linha in linhas], total
 
-    def aplicar_movimento(self, fornecimento_id: str, delta_disponivel: Decimal, delta_reservada: Decimal,
-                          atualizado_em: datetime) -> dict | None:
-        linha = self._executar(
-            "UPDATE fornecimentos.fornecimento SET quantidade_disponivel = quantidade_disponivel + %s, "
-            "quantidade_reservada = quantidade_reservada + %s, atualizado_em = %s "
-            "WHERE id = %s AND quantidade_disponivel + %s >= 0 AND quantidade_reservada + %s >= 0 "
-            f"RETURNING {COLUNAS_FORNECIMENTO}",
-            (delta_disponivel, delta_reservada, atualizado_em, fornecimento_id, delta_disponivel, delta_reservada), "um")
-        return _fornecimento(linha) if linha else None
+    def aplicar_movimento(self, fornecimento_id: str, delta_disponivel: int, atualizado_em: datetime) -> dict | None:
+        fid = _uuid(fornecimento_id)
+        if fid is None:
+            return None
+        linha = self._executar("UPDATE public.fornecimento SET quantidade_disponivel = quantidade_disponivel + %s "
+                               "WHERE id = %s AND ativo AND quantidade_disponivel + %s >= 0 RETURNING id",
+                               (delta_disponivel, fid, delta_disponivel), "um")
+        return self.obter_fornecimento(fid) if linha else None
 
     def alterar_preco(self, fornecimento_id: str, preco: Decimal, atualizado_em: datetime) -> dict | None:
-        linha = self._executar(
-            "UPDATE fornecimentos.fornecimento SET preco = %s, atualizado_em = %s WHERE id = %s "
-            f"RETURNING {COLUNAS_FORNECIMENTO}", (preco, atualizado_em, fornecimento_id), "um")
-        return _fornecimento(linha) if linha else None
-
-    def zerar_disponivel(self, fornecimento_id: str, atualizado_em: datetime) -> tuple[dict, Decimal] | None:
-        """Encerra a oferta: zera o disponível e devolve quanto havia, num só comando (sem perder reserva concorrente)."""
-        linha = self._executar(
-            "WITH antes AS (SELECT id AS alvo, quantidade_disponivel AS havia FROM fornecimentos.fornecimento "
-            "WHERE id = %s FOR UPDATE) "
-            "UPDATE fornecimentos.fornecimento SET quantidade_disponivel = 0, atualizado_em = %s FROM antes "
-            f"WHERE id = antes.alvo RETURNING {COLUNAS_FORNECIMENTO}, antes.havia",
-            (fornecimento_id, atualizado_em), "um")
-        return (_fornecimento(linha[:-1]), linha[-1]) if linha else None
-
-    def obter_reserva(self, pedido_id: str, fornecimento_id: str) -> dict | None:
-        linha = self._executar("SELECT pedido_id, fornecimento_id, quantidade, situacao, criado_em, atualizado_em "
-                               "FROM fornecimentos.reserva WHERE pedido_id = %s AND fornecimento_id = %s",
-                               (pedido_id, fornecimento_id), "um")
-        if linha is None:
+        fid = _uuid(fornecimento_id)
+        if fid is None:
             return None
-        return {"pedido_id": linha[0], "fornecimento_id": linha[1], "quantidade": linha[2], "situacao": linha[3],
-                "criado_em": _instante(linha[4]), "atualizado_em": _instante(linha[5])}
+        linha = self._executar("UPDATE public.fornecimento SET preco_unitario = %s WHERE id = %s AND ativo RETURNING id",
+                               (preco, fid), "um")
+        return self.obter_fornecimento(fid) if linha else None
 
-    def salvar_reserva(self, reserva: dict) -> None:
-        self._executar(
-            "INSERT INTO fornecimentos.reserva (pedido_id, fornecimento_id, quantidade, situacao, criado_em, atualizado_em) "
-            "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (pedido_id, fornecimento_id) DO UPDATE SET "
-            "quantidade = EXCLUDED.quantidade, situacao = EXCLUDED.situacao, atualizado_em = EXCLUDED.atualizado_em",
-            (reserva["pedido_id"], reserva["fornecimento_id"], reserva["quantidade"], reserva["situacao"],
-             reserva["criado_em"], reserva["atualizado_em"]))
+    def zerar_disponivel(self, fornecimento_id: str, atualizado_em: datetime) -> tuple[dict, int] | None:
+        """Encerra a oferta: zera o disponível e devolve quanto havia, num só comando (sem perder reserva concorrente)."""
+        fid = _uuid(fornecimento_id)
+        if fid is None:
+            return None
+        linha = self._executar(
+            "WITH antes AS (SELECT id AS alvo, quantidade_disponivel AS havia FROM public.fornecimento WHERE id = %s AND ativo "
+            "FOR UPDATE) UPDATE public.fornecimento SET quantidade_disponivel = 0 FROM antes WHERE id = antes.alvo "
+            "RETURNING antes.havia", (fid,), "um")
+        return (self.obter_fornecimento(fid), linha[0]) if linha else None
 
     def disponivel(self) -> bool:
         try:

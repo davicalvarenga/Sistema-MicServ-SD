@@ -96,7 +96,7 @@ def _dados_do_corpo(corpo: Any) -> dict:
     if not isinstance(corpo, dict):
         raise ErroApi(422, "DADOS_INVALIDOS", "O corpo deve ser um objeto JSON.")
     return {
-        "nome": _texto(corpo, "nome", 2, 255),
+        "nome": _texto(corpo, "nome", 2, 150),  # VARCHAR(150) em public.produto
         "categoria": _enum(corpo, "categoria", CATEGORIAS, aparar=True),
         "unidade": _enum(corpo, "unidade", UNIDADES),
         "tipo_transporte": _enum(corpo, "tipo_transporte", TIPOS_TRANSPORTE),

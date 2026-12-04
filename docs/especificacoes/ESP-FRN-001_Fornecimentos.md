@@ -1,11 +1,19 @@
 # ESP-FRN-001 — Especificação de Requisitos: Serviço de Fornecimentos
 
+> **Versão 2.6 (04/12/2026): adaptação ao banco do grupo de BD.** Esta seção vale sobre o restante do texto onde houver conflito. Detalhes em [`docs/banco/README.md`](../banco/README.md).
+> - Quantidades (`quantidade_disponivel`, `repor`, `quantidade` do `pedido_criado`) são inteiras, de 0 (ou 1) até 2147483647; 5.0 vale como 5, 5.5 é inválido (422 na API, DLT no consumo).
+> - `origem` deixa de vir no corpo da API-04 (é ignorada): vem do endereço principal da empresa. Sem endereço, 422 `EMPRESA_SEM_ENDERECO`.
+> - Reservar desconta direto da quantidade disponível; `quantidade_reservada` é sempre 0; a baixa não muda o saldo.
+> - `criado_por_usuario_id`, `criado_em` e `atualizado_em` voltam `null` na consulta e na listagem; a listagem ordena por `fornecimento_id`.
+> - Enquanto o banco exigir `negociacao_id`, o cadastro responde 503 `CADASTRO_INDISPONIVEL` (pedido em zzMaverick/BDSD#7). Empresa que não está em `public.empresa`: 422 `EMPRESA_NAO_CADASTRADA`.
+> - Sem `processed_events` no banco, não há deduplicação de eventos nem registro das reservas; com a tabela, o serviço passa a usá-la sozinho.
+
 ## 0. Metadados
 
 | Campo | Valor |
 |---|---|
 | Identificador | ESP-FRN-001 |
-| Versão | 2.4 |
+| Versão | 2.6 |
 | Status | Rascunho |
 | Serviço / Bounded context | Microsserviço 3, Fornecimentos (`fornecimentos-service`, Portal B2B Distribuído) |
 | Autores (PO / Dev / QA) | Grupo de Fornecimento e Produtos: Daniel Carvalho Coutinho, Davi Coelho de Alvarenga, Gabriel Vicentte dos Santos Ferreira, Rafael de Castro Noleto. QA: Grupo de Teste |
@@ -1185,3 +1193,4 @@ Exceções justificadas à regra de um cenário de erro por RF: nenhuma. Atribut
 | 2.3 | 2026-11-26 | Grupo de Fornecimento e Produtos | Instante de evento com milissegundos (glossário, §7.4, `versao_evento`; CA-12, CA-17, CA-20 e exemplos ajustados; CA-62 novo). Motivo: no teste no kit com o `mercado-service` (26/11/2026), a reposição e a alteração de preço feitas no mesmo segundo da liberação de uma reserva foram descartadas pelo Mercado, que só aplica instante maior que o último. O mesmo acontecia com o `produto_atualizado` neste serviço (RN-20). Mudança compatível: o schema já aceitava frações. |
 | 2.4 | 2026-11-26 | Grupo de Fornecimento e Produtos | Respostas do professor (26/11/2026): oferta com preço 0 fica fora da vitrine dos outros (RN-18, glossário, API-06); `TENANT_ADMIN` cadastra e altera as ofertas da própria empresa (RN-01, RN-17, API-04, API-07, Q-10; CA-02 ajustado); CA-63 novo. **Mudanças de comportamento:** o comprador deixa de ver a oferta com preço 0, e o `TENANT_ADMIN` recebe 201 ou 200 onde recebia 403. |
 | 2.5 | 2026-11-30 | Grupo de Fornecimento e Produtos | Observabilidade AWS (`docs/GUIA-OBSERVABILIDADE-GRUPOS.md` do kit, RNF-27/31/32): `GET /metrics` (CA-39) passa a expor `http_requests_total` com labels `service`, `method`, `path` (template da rota) e `status_code`, além do histograma `http_request_duration_seconds`; requisições HTTP passam a emitir log JSON com `correlationId` em `stdout`; camada de adaptadores ganha OpenTelemetry (OTLP → AWS X-Ray) e propagação W3C `traceparent` no Kafka e no outbox. |
+| 2.6 | 2026-12-04 | Grupo de Fornecimento e Produtos | Adaptação ao `public` do grupo de BD (DR-BD-002, issue #52): quantidades inteiras, origem pelo endereço da empresa, reserva no disponível, sem outbox, novos códigos `EMPRESA_SEM_ENDERECO`, `EMPRESA_NAO_CADASTRADA` e `CADASTRO_INDISPONIVEL`. Resumo no início do documento. **Mudanças incompatíveis:** quantidade fracionada passa a ser recusada e `quantidade_reservada` fica sempre 0. |

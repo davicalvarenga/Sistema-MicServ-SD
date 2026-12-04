@@ -1,396 +1,227 @@
-"""Testes de integração do adaptador PostgreSQL (rodam só com PG_ADMIN_DSN e KIT_INIT_SQL definidos).
+"""Testes do adaptador PostgreSQL sobre o banco do grupo de BD (rodam só com PG_ADMIN_DSN e BDSD_DIR definidos).
 
-Montam um banco novo com o script do kit de infraestrutura e a proposta de DDL do grupo,
-conectam como svc_fornecimentos e exercitam o adaptador e o serviço completo.
+BDSD_DIR é uma cópia do repositório zzMaverick/BDSD. Cada teste roda em dois bancos:
+- "bdsd": 01_estrutura.sql e 02_carga_perfis.sql, como está hoje no RDS;
+- "bdsd7": o mesmo, com o ajuste pedido ao grupo de BD em zzMaverick/BDSD#7
+  (negociacao_id aceitando nulo e a tabela processed_events).
+As permissões seguem o kit: DML em todas as tabelas do public para svc_fornecimentos.
 """
 
 import os
 import pathlib
 import threading
 import uuid
-from datetime import datetime, timezone
-from decimal import Decimal
 
 import psycopg2
 import pytest
 from fastapi.testclient import TestClient
 
 ADMIN = os.environ.get("PG_ADMIN_DSN")
-KIT_SQL = os.environ.get("KIT_INIT_SQL")
-DDL = pathlib.Path(__file__).resolve().parents[3] / "docs" / "banco" / "01-proposta-ddl-produtos-fornecimentos.sql"
+BDSD = os.environ.get("BDSD_DIR")
 
-pytestmark = pytest.mark.skipif(not (ADMIN and KIT_SQL), reason="PG_ADMIN_DSN e KIT_INIT_SQL não definidos")
+pytestmark = pytest.mark.skipif(not (ADMIN and BDSD), reason="PG_ADMIN_DSN e BDSD_DIR não definidos")
+
+PEDIDO_BDSD7 = """
+ALTER TABLE public.fornecimento ALTER COLUMN negociacao_id DROP NOT NULL;
+CREATE TABLE IF NOT EXISTS public.processed_events (
+    servico VARCHAR(50) NOT NULL,
+    event_id VARCHAR(64) NOT NULL,
+    processed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT pk_processed_events PRIMARY KEY (servico, event_id)
+);
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.processed_events TO svc_fornecimentos;
+"""
 
 
-@pytest.fixture(scope="module")
-def dsn_servico():
+def _criar_banco(com_pedido_bdsd7: bool):
     nome = "portal_b2b_teste_" + uuid.uuid4().hex[:8]
     admin = psycopg2.connect(ADMIN)
     admin.autocommit = True
-    admin.cursor().execute(f"CREATE DATABASE {nome}")
-    banco = psycopg2.connect(ADMIN.replace("dbname=postgres", f"dbname={nome}"))
-    banco.autocommit = True
-    with banco.cursor() as cursor:
-        cursor.execute(pathlib.Path(KIT_SQL).read_text(encoding="utf-8").replace("portal_b2b", nome))
-        cursor.execute(DDL.read_text(encoding="utf-8"))
-    banco.close()
-    yield ADMIN.replace("dbname=postgres", f"dbname={nome}").replace("user=postgres", "user=svc_fornecimentos")
+    with admin.cursor() as cursor:
+        cursor.execute("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'svc_fornecimentos') "
+                       "THEN CREATE ROLE svc_fornecimentos LOGIN; END IF; END $$")
+        cursor.execute(f"CREATE DATABASE {nome}")
+    admin.close()
+    dsn_admin = ADMIN.replace("dbname=postgres", f"dbname={nome}")
+    conexao = psycopg2.connect(dsn_admin)
+    conexao.autocommit = True
+    with conexao.cursor() as cursor:
+        for arquivo in ("01_estrutura.sql", "02_carga_perfis.sql"):
+            cursor.execute(pathlib.Path(BDSD, arquivo).read_text(encoding="utf-8"))
+        cursor.execute("GRANT USAGE ON SCHEMA public TO svc_fornecimentos; "
+                       "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO svc_fornecimentos")
+        if com_pedido_bdsd7:
+            cursor.execute(PEDIDO_BDSD7)
+    conexao.close()
+    return nome, dsn_admin
+
+
+def _apagar_banco(nome):
+    admin = psycopg2.connect(ADMIN)
+    admin.autocommit = True
     admin.cursor().execute(f"DROP DATABASE {nome} WITH (FORCE)")
     admin.close()
 
 
-@pytest.fixture
-def repo(dsn_servico):
-    from adaptadores.postgres import RepositorioFornecimentosPostgres
-    return RepositorioFornecimentosPostgres(dsn_servico)
+class Banco:
+    """Banco de teste com uma empresa com endereço principal, uma sem endereço e um produto."""
+
+    def __init__(self, dsn_admin):
+        self.dsn_admin = dsn_admin
+        self.dsn = dsn_admin.replace("user=postgres", "user=svc_fornecimentos")
+        self.empresa = str(uuid.uuid4())
+        self.empresa_sem_endereco = str(uuid.uuid4())
+        self.produto = str(uuid.uuid4())
+        with psycopg2.connect(dsn_admin) as conexao, conexao.cursor() as cursor:
+            for empresa, cnpj in ((self.empresa, "11111111000101"), (self.empresa_sem_endereco, "22222222000102")):
+                cursor.execute("INSERT INTO public.empresa (id, razao_social, cnpj, email, senha_hash) VALUES (%s, %s, %s, %s, 'x')",
+                               (empresa, f"Empresa {cnpj}", cnpj, f"{cnpj}@teste.com"))
+            cursor.execute("INSERT INTO public.endereco (empresa_id, cidade, estado, principal) VALUES (%s, 'Rio Verde', 'GO', TRUE)",
+                           (self.empresa,))
+            cursor.execute("INSERT INTO public.categoria_produto (nome) VALUES ('GRAOS') RETURNING id")
+            categoria = cursor.fetchone()[0]
+            cursor.execute("INSERT INTO public.produto (id, categoria_id, nome, unidade_medida, tipo_transporte_necessario) "
+                           "VALUES (%s, %s, 'Milho', 'TON', 'GRANEL')", (self.produto, categoria))
+
+    def cliente(self):
+        from adaptadores.postgres import RepositorioFornecimentosPostgres
+        from app.main import create_app
+        from tests.conftest import FakeBus, FakeChaves, FakeClock
+
+        repo = RepositorioFornecimentosPostgres(self.dsn)
+        bus = FakeBus()
+        return repo, bus, TestClient(create_app(bus, FakeClock(), repo, FakeChaves()))
 
 
-def _produto(repo, pid):
-    with repo.transacao():
-        repo.salvar_produto_referencia({"produto_id": pid, "nome": "Leite", "unidade": "L", "tipo_transporte": "REFRIGERADO",
-                                        "ativo": True, "versao_evento": "2026-10-26T13:00:00Z"})
+@pytest.fixture(scope="module")
+def bdsd():
+    nome, dsn_admin = _criar_banco(False)
+    yield Banco(dsn_admin)
+    _apagar_banco(nome)
 
 
-def _fornecimento(repo, fid, pid, disponivel):
-    _produto(repo, pid)
-    with repo.transacao():
-        repo.inserir_fornecimento({
-            "fornecimento_id": fid, "fornecedor_id": "EMP-34", "produto_id": pid, "unidade": "L", "preco": Decimal("5.50"),
-            "quantidade_disponivel": Decimal(disponivel), "quantidade_reservada": Decimal("0"), "origem": {"cidade": "Goiânia", "uf": "GO"},
-            "criado_por_usuario_id": "USR-7", "criado_em": "2026-10-26T14:00:00Z", "atualizado_em": "2026-10-26T14:00:00Z"})
+@pytest.fixture(scope="module")
+def bdsd7():
+    nome, dsn_admin = _criar_banco(True)
+    yield Banco(dsn_admin)
+    _apagar_banco(nome)
 
 
-def test_conexao_e_permissoes(repo):
+def _cadastrar(cliente, banco, **corpo):
+    from tests.conftest import auth
+    return cliente.post("/api/v1/fornecimentos", headers=auth(tenant=banco.empresa),
+                        json={"produto_id": banco.produto, "preco": 120.0, "quantidade_disponivel": 10, **corpo})
+
+
+def _entregar(bus, mensagem):
+    for handler in bus.handlers[mensagem["eventType"]]:
+        handler(mensagem)
+
+
+def test_banco_atual_recusa_cadastro_sem_negociacao(bdsd):
+    """Hoje negociacao_id é NOT NULL: o cadastro responde 503 até o grupo de BD aceitar o pedido da BDSD#7."""
+    repo, bus, cliente = bdsd.cliente()
     assert repo.disponivel()
+    r = _cadastrar(cliente, bdsd)
+    assert r.status_code == 503 and r.json()["codigo"] == "CADASTRO_INDISPONIVEL"
+    assert bus.publicadas == []
+    # Sem processed_events: não deduplica nem registra reserva, mas não quebra
+    assert repo.evento_processado("evt-1") is False
+    repo.registrar_evento_processado("evt-1")
+    repo.salvar_reserva({"pedido_id": str(uuid.uuid4()), "fornecimento_id": "x", "quantidade": 1, "situacao": "RESERVADA"})
 
 
-def test_movimento_condicional(repo):
-    fid = "F-" + uuid.uuid4().hex[:6]
-    _fornecimento(repo, fid, "P-" + fid, "100")
-    agora = datetime(2026, 10, 26, 14, 10, tzinfo=timezone.utc)
-    with repo.transacao():
-        f = repo.aplicar_movimento(fid, Decimal("-30"), Decimal("30"), agora)
-    assert (f["quantidade_disponivel"], f["quantidade_reservada"], f["atualizado_em"]) == (Decimal("70.00"), Decimal("30.00"), "2026-10-26T14:10:00Z")
-    with repo.transacao():
-        assert repo.aplicar_movimento(fid, Decimal("-80"), Decimal("80"), agora) is None
-        assert repo.aplicar_movimento("inexistente", Decimal("-1"), Decimal("1"), agora) is None
-    assert repo.obter_fornecimento(fid)["quantidade_disponivel"] == Decimal("70.00")
+def test_fluxo_completo_com_o_servico(bdsd7):
+    from tests.conftest import auth, pedido_atualizado, pedido_criado
+
+    repo, bus, cliente = bdsd7.cliente()
+    r = _cadastrar(cliente, bdsd7, origem={"cidade": "Ignorada", "uf": "SP"})
+    assert r.status_code == 201
+    criado = r.json()
+    fid = criado["fornecimento_id"]
+    assert (criado["origem"], criado["unidade"], criado["quantidade_disponivel"]) == ({"cidade": "Rio Verde", "uf": "GO"}, "TON", 10)
+    lido = cliente.get(f"/api/v1/fornecimentos/{fid}", headers=auth("BUYER")).json()
+    nulos = ("criado_por_usuario_id", "criado_em", "atualizado_em")
+    assert lido == {**criado, **{campo: None for campo in nulos}}
+    assert cliente.get("/api/v1/fornecimentos/nao-e-uuid", headers=auth("BUYER")).status_code == 404
+    lista = cliente.get(f"/api/v1/fornecimentos?produto_id={bdsd7.produto}", headers=auth("BUYER")).json()
+    assert [f["fornecimento_id"] for f in lista["itens"]] == [fid]
+
+    # Reserva desconta do disponível; evento repetido e pedido repetido não descontam de novo
+    pedido = str(uuid.uuid4())
+    msg = pedido_criado(pedido, fid, 4.0)
+    _entregar(bus, msg)
+    _entregar(bus, msg)
+    _entregar(bus, pedido_criado(pedido, fid, 4))
+    assert repo.obter_fornecimento(fid)["quantidade_disponivel"] == 6
+    reservas = [p for p in bus.publicadas if p["topic"] == "estoque_atualizado"]
+    assert len(reservas) == 1 and reservas[0]["message"]["payload"]["quantidadeReservada"] == 0
+    assert repo.obter_reserva(pedido, fid)["situacao"] == "RESERVADA"
+
+    # Cancelamento devolve; cancelar de novo não devolve outra vez
+    _entregar(bus, pedido_atualizado(pedido, fid, "CANCELADO"))
+    _entregar(bus, pedido_atualizado(pedido, fid, "CANCELADO"))
+    assert repo.obter_fornecimento(fid)["quantidade_disponivel"] == 10
+
+    # Venda concluída não muda o saldo (a reserva já tinha descontado)
+    vendido = str(uuid.uuid4())
+    _entregar(bus, pedido_criado(vendido, fid, 3))
+    _entregar(bus, pedido_atualizado(vendido, fid, "VENDA_CONCLUIDA"))
+    assert repo.obter_fornecimento(fid)["quantidade_disponivel"] == 7
+    assert repo.obter_reserva(vendido, fid)["situacao"] == "BAIXADA"
+
+    # Estoque insuficiente
+    _entregar(bus, pedido_criado(str(uuid.uuid4()), fid, 8))
+    recusa = [p for p in bus.publicadas if p["topic"] == "reserva_estoque_recusada"]
+    assert len(recusa) == 1 and recusa[0]["message"]["payload"]["quantidadeDisponivel"] == 7
+
+    # Alteração: preço, reposição e encerramento
+    cabecalho = auth(tenant=bdsd7.empresa)
+    r = cliente.patch(f"/api/v1/fornecimentos/{fid}", json={"preco": 130.0, "repor": 5}, headers=cabecalho)
+    assert r.status_code == 200 and (r.json()["preco"], r.json()["quantidade_disponivel"]) == (130.0, 12)
+    r = cliente.patch(f"/api/v1/fornecimentos/{fid}", json={"encerrar": True}, headers=cabecalho)
+    assert r.status_code == 200 and r.json()["quantidade_disponivel"] == 0
+    # Oferta zerada some da vitrine, mas o dono ainda vê
+    assert cliente.get("/api/v1/fornecimentos", headers=auth("BUYER")).json()["total"] == 0
+    assert cliente.get("/api/v1/fornecimentos", headers=cabecalho).json()["total"] == 1
 
 
-def test_transacao_desfeita_em_excecao(repo):
-    fid = "F-" + uuid.uuid4().hex[:6]
-    _fornecimento(repo, fid, "P-" + fid, "10")
-    with pytest.raises(RuntimeError):
+def test_empresa_sem_endereco_ou_nao_cadastrada(bdsd7):
+    from tests.conftest import auth
+
+    repo, _, cliente = bdsd7.cliente()
+    for tenant in (bdsd7.empresa_sem_endereco, str(uuid.uuid4()), "EMP-34"):
+        r = cliente.post("/api/v1/fornecimentos", headers=auth(tenant=tenant),
+                         json={"produto_id": bdsd7.produto, "preco": 1.0, "quantidade_disponivel": 1})
+        assert r.status_code == 422 and r.json()["codigo"] == "EMPRESA_SEM_ENDERECO"
+    from app.http_comum import ErroApi
+    with pytest.raises(ErroApi) as erro:
         with repo.transacao():
-            repo.aplicar_movimento(fid, Decimal("-5"), Decimal("5"), datetime.now(timezone.utc))
-            repo.registrar_evento_processado("ev-" + fid)
-            raise RuntimeError("falha simulada")
-    assert repo.obter_fornecimento(fid)["quantidade_disponivel"] == Decimal("10.00")
-    assert not repo.evento_processado("ev-" + fid)
+            repo.inserir_fornecimento({"fornecimento_id": str(uuid.uuid4()), "fornecedor_id": str(uuid.uuid4()),
+                                       "produto_id": bdsd7.produto, "preco": 1, "quantidade_disponivel": 1})
+    assert erro.value.codigo == "EMPRESA_NAO_CADASTRADA"
+    r = cliente.post("/api/v1/fornecimentos", headers=auth(tenant=bdsd7.empresa),
+                     json={"produto_id": str(uuid.uuid4()), "preco": 1.0, "quantidade_disponivel": 1})
+    assert r.status_code == 422 and r.json()["codigo"] == "PRODUTO_INEXISTENTE"
 
 
-def test_reservas_concorrentes_nao_deixam_saldo_negativo(repo):
-    fid = "F-" + uuid.uuid4().hex[:6]
-    _fornecimento(repo, fid, "P-" + fid, "10")
-    resultados = []
+def test_reservas_concorrentes_nao_deixam_saldo_negativo(bdsd7):
+    from tests.conftest import pedido_criado
+
+    repo, bus, cliente = bdsd7.cliente()
+    # 5 threads, o tamanho do pool (RNF-23), disputando 3 unidades
+    fid = _cadastrar(cliente, bdsd7, quantidade_disponivel=3).json()["fornecimento_id"]
     barreira = threading.Barrier(5)
 
     def reservar():
         barreira.wait()
-        for _ in range(4):
-            with repo.transacao():
-                resultados.append(repo.aplicar_movimento(fid, Decimal("-1"), Decimal("1"), datetime.now(timezone.utc)) is not None)
+        _entregar(bus, pedido_criado(str(uuid.uuid4()), fid, 1))
 
     threads = [threading.Thread(target=reservar) for _ in range(5)]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
-    f = repo.obter_fornecimento(fid)
-    assert resultados.count(True) == 10 and resultados.count(False) == 10
-    assert (f["quantidade_disponivel"], f["quantidade_reservada"]) == (Decimal("0.00"), Decimal("10.00"))
-
-
-def test_reserva_e_cancelamento_sem_fornecimento(repo):
-    with repo.transacao():
-        repo.salvar_reserva({"pedido_id": "PED-X", "fornecimento_id": "FORN-INEXISTENTE", "quantidade": Decimal("0"),
-                             "situacao": "CANCELADA_SEM_RESERVA", "criado_em": "2026-10-26T14:00:00Z", "atualizado_em": "2026-10-26T14:00:00Z"})
-    assert repo.obter_reserva("PED-X", "FORN-INEXISTENTE")["situacao"] == "CANCELADA_SEM_RESERVA"
-
-
-def test_fluxo_completo_com_o_servico(repo):
-    """create_app com o repositório real: cadastro pela API, reserva e cancelamento por evento."""
-    from app.main import create_app
-    from tests.conftest import FakeBus, FakeChaves, FakeClock, auth, entregar, pedido_atualizado, pedido_criado, produto
-
-    bus = FakeBus()
-    cliente = TestClient(create_app(bus, FakeClock(), repo, FakeChaves()))
-    pid = "PROD-" + uuid.uuid4().hex[:6]
-
-    class Amb:
-        pass
-
-    amb = Amb()
-    amb.bus = bus
-    entregar(amb, "produto_cadastrado", produto(pid))
-    r = cliente.post("/api/v1/fornecimentos", json={"produto_id": pid, "preco": 0.07, "quantidade_disponivel": 0.3,
-                                                    "origem": {"cidade": "Brasília", "uf": "DF"}},
-                     headers=auth())
-    assert r.status_code == 201, r.text
-    fid = r.json()["fornecimento_id"]
-    for i in range(3):
-        entregar(amb, "pedido_criado", pedido_criado(f"PED-{fid}-{i}", fid, 0.1))
-    entregar(amb, "pedido_criado", pedido_criado(f"PED-{fid}-extra", fid, 0.1))
-    entregar(amb, "pedido_atualizado", pedido_atualizado(f"PED-{fid}-0", fid, "CANCELADO"))
-    g = cliente.get(f"/api/v1/fornecimentos/{fid}", headers=auth("BUYER")).json()
-    assert (g["preco"], g["quantidade_disponivel"], g["quantidade_reservada"]) == (0.07, 0.1, 0.2)
-    assert g["origem"] == {"cidade": "Brasília", "uf": "DF"}
-    topicos = [p["topic"] for p in bus.publicadas]
-    assert topicos.count("estoque_atualizado") == 4 and topicos.count("reserva_estoque_recusada") == 1
-    lista = cliente.get(f"/api/v1/fornecimentos?produto_id={pid}", headers=auth("BUYER")).json()
-    assert lista["total"] == 1 and lista["itens"][0]["fornecimento_id"] == fid
-
-
-# ---------------------------------------------------------------- Outbox (ADR-010)
-
-class KafkaFalso:
-    """Dublê do BarramentoKafka: guarda o que foi publicado e pode simular broker fora ou tópico recusado."""
-
-    def __init__(self, atraso=0.0):
-        self.publicadas = []
-        self.tentativas = 0
-        self.fora = False
-        self.recusados = set()
-        self.handlers = {}
-        self.atraso = atraso
-        self.trava = threading.Lock()
-
-    def publish(self, topic, key, message):
-        with self.trava:
-            self.tentativas += 1
-        if self.atraso:
-            import time
-            time.sleep(self.atraso)
-        if self.fora or topic in self.recusados:
-            raise RuntimeError(f"falha simulada em {topic}")
-        with self.trava:
-            self.publicadas.append((topic, key, message))
-
-    def subscribe(self, topic, handler):
-        self.handlers.setdefault(topic, []).append(handler)
-
-    def disponivel(self):
-        return not self.fora
-
-
-def _mensagem(event_id, n=0):
-    return {"eventId": event_id, "eventType": "teste", "payload": {"n": n, "texto": "ação"}}
-
-
-@pytest.fixture
-def outbox(repo):
-    from adaptadores.outbox import BarramentoOutbox
-    conexao = repo.pool.getconn()
-    try:
-        with conexao, conexao.cursor() as cursor:
-            cursor.execute("DELETE FROM fornecimentos.outbox")
-    finally:
-        repo.pool.putconn(conexao)
-    kafka = KafkaFalso()
-    return BarramentoOutbox(repo.pool, "fornecimentos", kafka), kafka
-
-
-def _pendentes(repo):
-    conexao = repo.pool.getconn()
-    try:
-        with conexao, conexao.cursor() as cursor:
-            cursor.execute("SELECT count(*) FROM fornecimentos.outbox WHERE publicado_em IS NULL")
-            return cursor.fetchone()[0]
-    finally:
-        repo.pool.putconn(conexao)
-
-
-def test_outbox_guarda_e_publica_na_ordem(repo, outbox):
-    bus, kafka = outbox
-    for i, chave in enumerate(["F-1", "F-2", "F-1"]):
-        bus.publish("estoque_atualizado", chave, _mensagem(f"e-{i}", i))
-    assert kafka.publicadas == [] and _pendentes(repo) == 3
-    assert bus.publicar_pendentes() == 3
-    assert [(t, k, m["eventId"]) for t, k, m in kafka.publicadas] == [
-        ("estoque_atualizado", "F-1", "e-0"), ("estoque_atualizado", "F-2", "e-1"), ("estoque_atualizado", "F-1", "e-2")]
-    assert kafka.publicadas[0][2] == _mensagem("e-0", 0)
-    assert bus.publicar_pendentes() == 0 and _pendentes(repo) == 0
-
-
-def test_outbox_com_kafka_fora_nao_perde_eventos(repo, outbox):
-    bus, kafka = outbox
-    kafka.fora = True
-    bus.publish("estoque_atualizado", "F-1", _mensagem("k-1"))
-    bus.publish("estoque_atualizado", "F-2", _mensagem("k-2"))
-    assert bus.publicar_pendentes() == 0
-    assert kafka.tentativas == 1 and _pendentes(repo) == 2  # parou na primeira falha
-    kafka.fora = False
-    assert bus.publicar_pendentes() == 2
-    assert [m["eventId"] for _, _, m in kafka.publicadas] == ["k-1", "k-2"]
-
-
-def test_outbox_topico_recusado_nao_trava_os_outros(repo, outbox):
-    bus, kafka = outbox
-    kafka.recusados.add("reserva_estoque_recusada")
-    bus.publish("reserva_estoque_recusada", "PED-1", _mensagem("r-1"))
-    bus.publish("reserva_estoque_recusada", "PED-1", _mensagem("r-2"))
-    bus.publish("estoque_atualizado", "F-9", _mensagem("r-3"))
-    assert bus.publicar_pendentes() == 1
-    assert kafka.tentativas == 2  # r-2 não é tentado, para não passar à frente de r-1
-    kafka.recusados.clear()
-    assert bus.publicar_pendentes() == 2
-    assert [m["eventId"] for _, _, m in kafka.publicadas] == ["r-3", "r-1", "r-2"]
-
-
-def test_outbox_evento_repetido_grava_uma_vez(repo, outbox):
-    bus, kafka = outbox
-    bus.publish("estoque_atualizado", "F-1", _mensagem("d-1"))
-    bus.publish("estoque_atualizado", "F-1", _mensagem("d-1"))
-    assert _pendentes(repo) == 1 and bus.publicar_pendentes() == 1
-
-
-def test_outbox_duas_instancias_publicam_cada_evento_uma_vez(repo, outbox):
-    from adaptadores.outbox import BarramentoOutbox
-    _, _ = outbox
-    kafka = KafkaFalso(atraso=0.002)
-    a = BarramentoOutbox(repo.pool, "fornecimentos", kafka, lote=10)
-    b = BarramentoOutbox(repo.pool, "fornecimentos", kafka, lote=10)
-    for i in range(40):
-        a.publish("estoque_atualizado", f"F-{i % 3}", _mensagem(f"c-{i:02d}", i))
-
-    def drenar(bus):
-        for _ in range(100):
-            if _pendentes(repo) == 0:
-                return
-            bus.publicar_pendentes()
-
-    threads = [threading.Thread(target=drenar, args=(bus,)) for bus in (a, b)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    ids = [m["eventId"] for _, _, m in kafka.publicadas]
-    assert sorted(ids) == [f"c-{i:02d}" for i in range(40)] and len(ids) == len(set(ids))
-    for chave in ("F-0", "F-1", "F-2"):
-        da_chave = [m["eventId"] for _, k, m in kafka.publicadas if k == chave]
-        assert da_chave == sorted(da_chave)  # ordem por chave mantida
-
-
-def test_outbox_thread_publica_sozinha(repo, outbox):
-    import time
-    from adaptadores.outbox import BarramentoOutbox
-    _, kafka = outbox
-    bus = BarramentoOutbox(repo.pool, "fornecimentos", kafka, intervalo=0.05)
-    bus.iniciar()
-    try:
-        bus.publish("estoque_atualizado", "F-1", _mensagem("t-1"))
-        limite = time.monotonic() + 5
-        while not kafka.publicadas and time.monotonic() < limite:
-            time.sleep(0.02)
-    finally:
-        bus.parar()
-    assert [m["eventId"] for _, _, m in kafka.publicadas] == ["t-1"]
-
-
-def test_outbox_fluxo_completo_com_o_servico(repo, outbox):
-    from app.main import create_app
-    from tests.conftest import FakeChaves, FakeClock, auth, pedido_criado, produto
-
-    bus, kafka = outbox
-    cliente = TestClient(create_app(bus, FakeClock(), repo, FakeChaves()))
-    pid = "PROD-OUT-" + uuid.uuid4().hex[:8]
-
-    def entregar_kafka(topico, mensagem):
-        for handler in kafka.handlers[topico]:
-            handler(mensagem)
-
-    entregar_kafka("produto_cadastrado", produto(pid))
-    r = cliente.post("/api/v1/fornecimentos", headers=auth(), json={
-        "produto_id": pid, "preco": 2.5, "quantidade_disponivel": 10, "origem": {"cidade": "Goiânia", "uf": "GO"}})
-    assert r.status_code == 201
-    fid = r.json()["fornecimento_id"]
-    entregar_kafka("pedido_criado", pedido_criado("PED-OUT-" + fid, fid, 4))
-    # mensagem inválida com aggregateId longo: a DLT também passa pelo outbox (chave TEXT, DDL v1.3)
-    entregar_kafka("pedido_criado", {"eventId": "inv-" + fid, "aggregateId": "x" * 200, "payload": {}})
-    assert kafka.publicadas == [] and _pendentes(repo) == 3
-    assert bus.publicar_pendentes() == 3
-    topicos = [(t, k) for t, k, _ in kafka.publicadas]
-    assert topicos == [("fornecimento_criado", fid), ("estoque_atualizado", fid), ("fornecimentos.dlt", "x" * 200)]
-    criado = kafka.publicadas[0][2]
-    assert criado["payload"]["origem"] == {"cidade": "Goiânia", "uf": "GO"} and criado["payload"]["preco"] == 2.5
-    assert kafka.publicadas[1][2]["payload"]["quantidadeReservada"] == 4
-
-
-def test_alteracao_encerramento_e_vitrine(repo):
-    """ESP-FRN-001 v2.0: preço, reposição, encerramento e vitrine sem ofertas zeradas (DDL v1.4)."""
-    pid = "PROD-ALT-" + uuid.uuid4().hex[:8]
-    fid = "FORN-ALT-" + uuid.uuid4().hex[:8]
-    _fornecimento(repo, fid, pid, "70")
-    agora = datetime(2026, 10, 26, 15, 0, tzinfo=timezone.utc)
-    with repo.transacao():
-        assert repo.aplicar_movimento(fid, Decimal("-30"), Decimal("30"), agora) is not None
-        alterado = repo.alterar_preco(fid, Decimal("0"), agora)
-    assert alterado["preco"] == Decimal("0.00")
-    # Preço zero com disponível 40: fora da vitrine dos outros, visível para o dono (RN-18, professor em 26/11/2026)
-    assert repo.listar_fornecimentos(pid, 0, 10, ()) == ([], 0)
-    assert repo.listar_fornecimentos(pid, 0, 10, ("EMP-34",))[1] == 1
-    with repo.transacao():
-        encerrado, havia = repo.zerar_disponivel(fid, agora)
-    assert havia == Decimal("40.00") and encerrado["quantidade_disponivel"] == Decimal("0.00")
-    assert encerrado["quantidade_reservada"] == Decimal("30.00")
-    visiveis, total = repo.listar_fornecimentos(pid, 0, 10, ())
-    assert visiveis == [] and total == 0
-    do_dono, total = repo.listar_fornecimentos(pid, 0, 10, ("EMP-34",))
-    assert [f["fornecimento_id"] for f in do_dono] == [fid] and total == 1
-    assert repo.zerar_disponivel("nao-existe", agora) is None and repo.alterar_preco("nao-existe", Decimal("1"), agora) is None
-    with pytest.raises(psycopg2.Error):
-        with repo.transacao():
-            repo.alterar_preco(fid, Decimal("-1"), agora)  # CHECK (preco >= 0) da DDL v1.4
-
-
-def test_produto_excluido_desativa_a_referencia(repo):
-    from app.main import create_app
-    from tests.conftest import FakeBus, FakeChaves, FakeClock, auth, evento, produto
-
-    bus = FakeBus()
-    cliente = TestClient(create_app(bus, FakeClock(), repo, FakeChaves()))
-    pid = "PROD-EXC-" + uuid.uuid4().hex[:8]
-    for handler in bus.handlers["produto_cadastrado"]:
-        handler(produto(pid))
-    for handler in bus.handlers["produto_excluido"]:
-        handler(evento("produto_excluido", {"produtoId": pid}, timestamp="2026-10-26T13:59:50Z"))
-    assert repo.obter_produto_referencia(pid)["ativo"] is False
-    r = cliente.post("/api/v1/fornecimentos", headers=auth(), json={
-        "produto_id": pid, "preco": 1, "quantidade_disponivel": 1, "origem": {"cidade": "Goiânia", "uf": "GO"}})
-    assert r.status_code == 422 and r.json()["codigo"] == "PRODUTO_INEXISTENTE"
-
-
-def test_outbox_propaga_traceparent_sem_sujar_envelope(repo, outbox):
-    from adaptadores.telemetria import configurar_otel, iniciar_span, injetar_contexto_trace
-    from fastapi import FastAPI
-
-    bus, kafka = outbox
-    configurar_otel(FastAPI(), "fornecimentos-service")
-    rastros_publicacao = []
-    publish_original = kafka.publish
-
-    def publish_capturando_trace(topic, key, message):
-        rastros_publicacao.append(injetar_contexto_trace())
-        publish_original(topic, key, message)
-
-    kafka.publish = publish_capturando_trace
-    mensagem = _mensagem("tr-1", 1)
-    with iniciar_span("http.post", "fornecimentos-service"):
-        trace_origem = injetar_contexto_trace()["traceparent"]
-        bus.publish("estoque_atualizado", "F-1", mensagem)
-    assert "_trace" not in mensagem  # não muta o dicionário do chamador
-    assert bus.publicar_pendentes() == 1
-    assert kafka.publicadas[0][2] == mensagem  # envelope JSON publicado no Kafka fica limpo
-    assert len(rastros_publicacao) == 1
-    # Mesmo Trace ID (segundo campo do traceparent W3C: 00-<trace_id>-<span_id>-<flags>)
-    assert rastros_publicacao[0]["traceparent"].split("-")[1] == trace_origem.split("-")[1]
+    assert repo.obter_fornecimento(fid)["quantidade_disponivel"] == 0
+    assert len([p for p in bus.publicadas if p["topic"] == "estoque_atualizado"]) == 3
+    assert len([p for p in bus.publicadas if p["topic"] == "reserva_estoque_recusada"]) == 2
