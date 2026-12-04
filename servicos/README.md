@@ -30,29 +30,29 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
-Sem banco configurado, os testes de integração são pulados. Para incluí-los, informe um PostgreSQL 16 com usuário administrador e o script do banco do kit de infraestrutura:
+Sem banco configurado, os testes de integração são pulados. Para incluí-los, informe um PostgreSQL 17 com usuário administrador e uma cópia do repositório do grupo de BD ([zzMaverick/BDSD](https://github.com/zzMaverick/BDSD)):
 
 ```bash
 export PG_ADMIN_DSN="host=localhost port=5432 dbname=postgres user=postgres"
-export KIT_INIT_SQL=/caminho/para/portal-b2b-kit-infra/database/01-init.sql
+export BDSD_DIR=/caminho/para/BDSD
 python -m pytest
 ```
 
-Os testes criam um banco temporário, aplicam o script do kit e a [proposta de DDL](../docs/banco/), conectam como `svc_produtos` ou `svc_fornecimentos` e apagam o banco no fim. O GitHub roda tudo isso automaticamente (`.github/workflows/testes.yml`).
+Os testes criam um banco temporário com o `01_estrutura.sql` e o `02_carga_perfis.sql` do BDSD, conectam como `svc_produtos` ou `svc_fornecimentos` e apagam o banco no fim. No fornecimentos-service, cada cenário roda no banco como está e no banco com o ajuste pedido em [zzMaverick/BDSD#7](https://github.com/zzMaverick/BDSD/issues/7). O GitHub roda tudo isso automaticamente (`.github/workflows/testes.yml`).
 
 ## Rodar no ambiente do kit
 
-1. Suba a infraestrutura do [kit](https://github.com/Printf-PedroCardoso/portal-b2b-kit-infra) (`make env` e `make infra-up`).
-2. Aplique a proposta de DDL no banco `portal_b2b` (até o grupo de Banco de Dados incorporá-la ao kit).
-3. Construa a imagem na pasta do serviço (`docker build -t fornecimentos-service .`) e rode na rede do kit com as variáveis abaixo.
+1. Suba a infraestrutura do [kit](https://github.com/Printf-PedroCardoso/portal-b2b-kit-infra) (`make env` e `make infra-up`). O banco do kit já é o do grupo de BD.
+2. Construa a imagem na pasta do serviço (`docker build -t fornecimentos-service .`) e rode na rede do kit com as variáveis abaixo.
 
 | Variável | Padrão | Uso |
 |---|---|---|
 | `DB_HOST`, `DB_PORT`, `DB_NAME` | `pg-primary`, `5432`, `portal_b2b` | PostgreSQL |
-| `DB_USER` | `svc_produtos` / `svc_fornecimentos` | Usuário com DML só no próprio schema |
+| `DB_USER` | `svc_produtos` / `svc_fornecimentos` | Usuário com DML nas tabelas do `public` |
 | `DB_PASSWORD` | obrigatória | Senha do usuário do banco |
 | `DB_POOL_MAX` | `5` | Conexões por instância |
 | `KAFKA_BOOTSTRAP_SERVERS` | `rp-0:9092` | Redpanda |
+| `KAFKA_SECURITY_PROTOCOL`, `KAFKA_SASL_MECHANISM`, `KAFKA_SASL_USERNAME`, `KAFKA_SASL_PASSWORD`, `KAFKA_SSL_CAFILE` | vazio | TLS e SASL do Kafka, como na AWS |
 | `AUTH_JWKS_URL` | `http://gateway:8080/.well-known/jwks.json` | Chaves públicas do serviço de Autenticação |
 | `JWT_ISSUER`, `JWT_AUDIENCE` | `identity-service`, `b2b-platform` | Emissor (`iss`) e audiência (`aud`) esperados no token |
 | `PORT` | `8102` / `8103` | Porta HTTP |
@@ -61,5 +61,6 @@ Os testes criam um banco temporário, aplicam o script do kit e a [proposta de D
 
 - Testes de conformidade e de integração com PostgreSQL aprovados.
 - Os serviços rodam dentro do kit de infraestrutura, com duas instâncias de cada um: passo a passo, teste de fumaça e problemas encontrados no kit em [`integracao-kit/`](integracao-kit/README.md).
-- Os eventos passam pela tabela `outbox` do schema antes do Kafka (`adaptadores/outbox.py`, ADR-010): com o Redpanda fora, eles esperam na tabela e saem quando ele voltar.
+- Desde 04/12/2026 os serviços usam as tabelas do `public` do grupo de BD (DR-BD-002), sem schemas próprios. O que mudou está em [`docs/banco/README.md`](../docs/banco/README.md).
+- Sem tabela de outbox no banco do grupo de BD, os eventos vão direto ao Kafka depois do commit: com o Redpanda fora, a requisição falha depois de gravar.
 - Novas tentativas antes da DLT não foram implementadas. Detalhes nas seções 13 e 14 do [Relatório Técnico](../docs/relatorio-tecnico.md).

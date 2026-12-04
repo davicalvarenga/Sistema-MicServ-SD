@@ -66,9 +66,3 @@ services:
       <<: *ambiente-fornecimentos
       INSTANCE: app2
       KAFKA_BOOTSTRAP_SERVERS: rp-1:9092
-
-  # Proposta de DDL do grupo (docs/banco/), aplicada na primeira inicialização do
-  # banco, depois do 01-init.sql do kit. Só roda com o volume do banco vazio.
-  pg-primary:
-    volumes:
-      - ${REPO_FORNECIMENTO_PRODUTOS:-../Sistema-MicServ-SD}/docs/banco/01-proposta-ddl-produtos-fornecimentos.sql:/docker-entrypoint-initdb.d/02-fornecimento-produtos.sql:ro

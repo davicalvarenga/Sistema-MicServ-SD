@@ -75,9 +75,8 @@ SEM_PRODUTO = {k: v for k, v in FORNECIMENTO_VALIDO.items() if k != "produto_id"
     {**FORNECIMENTO_VALIDO, "preco": -0.01}, {**FORNECIMENTO_VALIDO, "preco": -1}, {**FORNECIMENTO_VALIDO, "preco": "5.50"},
     {**FORNECIMENTO_VALIDO, "preco": 5.555}, {**FORNECIMENTO_VALIDO, "preco": 10000000000}, {**FORNECIMENTO_VALIDO, "preco": True},
     {**FORNECIMENTO_VALIDO, "quantidade_disponivel": -1}, {**FORNECIMENTO_VALIDO, "quantidade_disponivel": 1.234},
-    {**FORNECIMENTO_VALIDO, "origem": "Goiânia-GO"}, {**FORNECIMENTO_VALIDO, "origem": {"cidade": "   ", "uf": "GO"}},
-    {**FORNECIMENTO_VALIDO, "origem": {"cidade": "a" * 256, "uf": "GO"}}, {**FORNECIMENTO_VALIDO, "origem": {"cidade": "Goiânia"}},
-    {**FORNECIMENTO_VALIDO, "origem": {"cidade": "Goiânia", "uf": "go"}}, {**FORNECIMENTO_VALIDO, "origem": {"cidade": "Goiânia", "uf": "XX"}},
+    {**FORNECIMENTO_VALIDO, "quantidade_disponivel": 1.5}, {**FORNECIMENTO_VALIDO, "quantidade_disponivel": 2147483648},
+    {**FORNECIMENTO_VALIDO, "quantidade_disponivel": "10"}, {**FORNECIMENTO_VALIDO, "quantidade_disponivel": True},
     SEM_PRODUTO,
     {**FORNECIMENTO_VALIDO, "produto_id": 1}, ["x"], '{"produto_id": ',
 ])
@@ -97,11 +96,21 @@ def test_CA04(amb):
 
 
 def test_CA05(amb):
-    r = cadastrar(amb, {"produto_id": "PROD-1", "preco": 9999999999.99, "quantidade_disponivel": 0.01,
-                        "origem": {"cidade": "  Anápolis  ", "uf": " GO "}, "fornecedor_id": "EMP-99"})
+    # A origem vem do endereço principal da empresa; a do corpo é ignorada
+    amb.repo.origens["EMP-34"] = {"cidade": "Anápolis", "uf": "GO"}
+    r = cadastrar(amb, {"produto_id": "PROD-1", "preco": 9999999999.99, "quantidade_disponivel": 2147483647.0,
+                        "origem": {"cidade": "Outra", "uf": "SP"}, "fornecedor_id": "EMP-99"})
     assert r.status_code == 201
     c = r.json()
-    assert (c["fornecedor_id"], c["preco"], c["quantidade_disponivel"], c["origem"]) == ("EMP-34", 9999999999.99, 0.01, {"cidade": "Anápolis", "uf": "GO"})
+    assert (c["fornecedor_id"], c["preco"], c["quantidade_disponivel"], c["origem"]) == ("EMP-34", 9999999999.99, 2147483647, {"cidade": "Anápolis", "uf": "GO"})
+    assert publicadas(amb, "fornecimento_criado")[0]["message"]["payload"]["origem"] == {"cidade": "Anápolis", "uf": "GO"}
+
+
+def test_empresa_sem_endereco(amb):
+    amb.repo.sem_endereco.add("EMP-34")
+    r = cadastrar(amb)
+    assert r.status_code == 422 and r.json()["codigo"] == "EMPRESA_SEM_ENDERECO"
+    assert amb.repo.estado["fornecimentos"] == {} and amb.bus.publicadas == []
 
 
 def test_CA06(amb):
@@ -135,13 +144,16 @@ def test_CA09(amb):
 
 def test_CA10(amb):
     entregar(amb, "produto_cadastrado", produto("PROD-2", unidade="KG"))
-    for segundo, (origem, pid) in enumerate([("A", "PROD-1"), ("B", "PROD-2"), ("C", "PROD-1")]):
+    ids = {}
+    for segundo, (nome, pid) in enumerate([("A", "PROD-1"), ("B", "PROD-2"), ("C", "PROD-1")]):
         amb.clock.agora = T0 + timedelta(seconds=segundo)
-        assert cadastrar(amb, {**FORNECIMENTO_VALIDO, "origem": {"cidade": origem, "uf": "GO"}, "produto_id": pid}).status_code == 201
+        r = cadastrar(amb, {**FORNECIMENTO_VALIDO, "produto_id": pid})
+        assert r.status_code == 201
+        ids[r.json()["fornecimento_id"]] = nome
     r = amb.cliente.get(f"{URL}?page=1&size=2", headers=auth("BUYER")).json()
-    assert [f["origem"]["cidade"] for f in r["itens"]] == ["A", "B"] and (r["page"], r["size"], r["total"]) == (1, 2, 3)
+    assert [ids[f["fornecimento_id"]] for f in r["itens"]] == ["A", "B"] and (r["page"], r["size"], r["total"]) == (1, 2, 3)
     r = amb.cliente.get(f"{URL}?produto_id=PROD-1", headers=auth("BUYER")).json()
-    assert [f["origem"]["cidade"] for f in r["itens"]] == ["A", "C"] and r["total"] == 2
+    assert [ids[f["fornecimento_id"]] for f in r["itens"]] == ["A", "C"] and r["total"] == 2
     r = amb.cliente.get(f"{URL}?page=9&size=2", headers=auth("BUYER"))
     assert r.status_code == 200 and r.json()["itens"] == [] and r.json()["total"] == 3
 
@@ -222,13 +234,14 @@ def _ca17(amb):
 def test_CA17(amb):
     _ca17(amb)
     r = amb.cliente.get(f"{URL}/FORN-1", headers=auth("BUYER")).json()
-    assert (r["quantidade_disponivel"], r["quantidade_reservada"], r["atualizado_em"]) == (70, 30, "2026-10-26T14:10:00Z")
+    # Sem coluna de reserva no banco do grupo de BD: reservar desconta do disponível e a reservada fica 0
+    assert (r["quantidade_disponivel"], r["quantidade_reservada"], r["atualizado_em"]) == (70, 0, "2026-10-26T14:10:00Z")
     assert len(amb.bus.publicadas) == 1
     pub = amb.bus.publicadas[0]
     assert pub["topic"] == "estoque_atualizado" and pub["key"] == "FORN-1" and pub["message"]["correlationId"] == "corr-ped"
     assert pub["message"]["payload"] == {
         "fornecimentoId": "FORN-1", "produtoId": "PROD-1", "fornecedorId": "EMP-34", "operacao": "RESERVA",
-        "quantidadeMovimentada": 30, "quantidadeDisponivel": 70, "quantidadeReservada": 30, "pedidoId": "PED-1",
+        "quantidadeMovimentada": 30, "quantidadeDisponivel": 70, "quantidadeReservada": 0, "pedidoId": "PED-1",
         "atualizadoEm": "2026-10-26T14:10:00.000Z"}
 
 
@@ -236,14 +249,14 @@ def test_CA18(amb):
     msg = _ca17(amb)
     amb.bus.publicadas.clear()
     entregar(amb, "pedido_criado", msg)
-    assert saldo(amb) == (70, 30) and amb.bus.publicadas == []
+    assert saldo(amb) == (70, 0) and amb.bus.publicadas == []
 
 
 def test_CA19(amb):
     _ca17(amb)
     amb.bus.publicadas.clear()
     entregar(amb, "pedido_criado", pedido_criado("PED-1", "FORN-1", 30))
-    assert saldo(amb) == (70, 30) and amb.bus.publicadas == []
+    assert saldo(amb) == (70, 0) and amb.bus.publicadas == []
 
 
 def test_CA20(amb):
@@ -259,9 +272,9 @@ def test_CA20(amb):
 
 
 def test_CA21(amb):
-    gravar_fornecimento(amb, 70, 30)
+    gravar_fornecimento(amb, 70)
     entregar(amb, "pedido_criado", pedido_criado("PED-3", "FORN-1", 70))
-    assert saldo(amb) == (0, 100)
+    assert saldo(amb) == (0, 0)
     pubs = publicadas(amb, "estoque_atualizado")
     assert len(pubs) == 1 and pubs[0]["message"]["payload"]["operacao"] == "RESERVA" and pubs[0]["message"]["payload"]["quantidadeDisponivel"] == 0
 
@@ -364,7 +377,7 @@ def test_CA30(amb):
     _ca17(amb)
     amb.bus.publicadas.clear()
     entregar(amb, "pedido_atualizado", pedido_atualizado("PED-1", "FORN-1", "FRETE_SELECIONADO"))
-    assert saldo(amb) == (70, 30) and amb.bus.publicadas == []
+    assert saldo(amb) == (70, 0) and amb.bus.publicadas == []
     msg = pedido_atualizado("PED-1", "FORN-1", "CANCELADO")
     del msg["payload"]["status"]
     entregar(amb, "pedido_atualizado", msg)
@@ -481,15 +494,18 @@ def test_CA40(amb):
 
 
 def test_CA41(amb):
-    r = cadastrar(amb, {**FORNECIMENTO_VALIDO, "quantidade_disponivel": 0.3, "preco": 0.07})
+    r = cadastrar(amb, {**FORNECIMENTO_VALIDO, "quantidade_disponivel": 3, "preco": 0.07})
     assert r.status_code == 201 and r.json()["preco"] == 0.07
     fid = r.json()["fornecimento_id"]
     amb.bus.publicadas.clear()
     for i in range(3):
-        entregar(amb, "pedido_criado", pedido_criado(f"PED-F{i}", fid, 0.1))
+        entregar(amb, "pedido_criado", pedido_criado(f"PED-F{i}", fid, 1.0))
     pubs = publicadas(amb, "estoque_atualizado")
     assert len(pubs) == 3 and all(p["message"]["payload"]["operacao"] == "RESERVA" for p in pubs)
-    assert saldo(amb, fid) == (Decimal("0"), Decimal("0.3"))
+    assert saldo(amb, fid) == (0, 0)
+    # Quantidade fracionada não existe no banco do grupo de BD: vai para a DLT
+    entregar(amb, "pedido_criado", pedido_criado("PED-F9", fid, 0.5))
+    assert publicadas(amb, "fornecimentos.dlt")
 
 
 def test_CA42(amb):
@@ -507,7 +523,7 @@ def test_CA42(amb):
         t.join()
     assert len(publicadas(amb, "estoque_atualizado")) == 10
     assert len(publicadas(amb, "reserva_estoque_recusada")) == 10
-    assert saldo(amb) == (0, 10)
+    assert saldo(amb) == (0, 0)
 
 
 def test_CA43(amb):
@@ -515,7 +531,7 @@ def test_CA43(amb):
     inicio = time.perf_counter()
     for i in range(300):
         entregar(amb, "pedido_criado", pedido_criado(f"PED-P{i:03d}", "FORN-1", 1))
-    assert time.perf_counter() - inicio < 3 and saldo(amb) == (700, 300)
+    assert time.perf_counter() - inicio < 3 and saldo(amb) == (700, 0)
     for i in range(100):
         gravar_fornecimento(amb, 5, fid=f"FORN-L{i:03d}")
     cabecalho = auth("BUYER")
