@@ -3,8 +3,10 @@
 **Grupo:** Fornecimento e Produtos
 **Sistema:** Portal B2B Distribuído (disciplina de Sistemas Distribuídos)
 **Integrantes:** Daniel Carvalho Coutinho, Davi Coelho de Alvarenga, Gabriel Vicentte dos Santos Ferreira, Rafael de Castro Noleto
-**Versão:** 0.18 (rascunho para revisão interna)
-**Data:** 30/11/2026
+**Versão:** 0.19 (rascunho para revisão interna)
+**Data:** 04/12/2026
+
+> **Mudança de 04/12/2026 (F25, P-38):** os serviços passaram a usar as tabelas do `public` do grupo de Banco de Dados. Quantidades de fornecimento agora são inteiras (até 2147483647), `quantidade_reservada` vem sempre 0, a origem vem do endereço principal da empresa e peso unitário, autor e datas do produto voltam `null`. Detalhes na ADR-026 do [Relatório Técnico](relatorio-tecnico.md).
 
 > Itens com status **Pendente** ou **Proposto** ainda podem mudar. O Grupo de Teste (QA) deve testar apenas itens com status **Confirmado** até a versão 1.0 deste documento.
 >
@@ -74,6 +76,7 @@ Os itens abaixo pertencem a outros grupos. Este documento descreve apenas a inte
 | F22 | Atualizações do grupo de Infraestrutura em 30/11/2026: fechamento da issue #8 (criação dos 4 tópicos `produto_atualizado`, `produto_excluido`, `fornecimento_atualizado` e `reserva_estoque_recusada` no Redpanda e no `CONTRACTS.md`, com a aplicação do DDL no RDS atribuída ao grupo de Banco de Dados) e publicação de `docs/GUIA-OBSERVABILIDADE-GRUPOS.md` (logs JSON em `stdout`, `/metrics` Prometheus por rota com histograma `http_request_duration_seconds`, e OpenTelemetry OTLP → AWS X-Ray com `traceparent` no Kafka) |
 | F23 | Decisão do professor sobre o banco da AWS, repassada ao grupo em 30/11/2026: quem controla o RDS usa unicamente o SQL do repositório do grupo de Banco de Dados (`zzMaverick/BDSD`), e o banco só muda por migração publicada nesse repositório |
 | F24 | Aviso da Infraestrutura (Pedro Cardoso) em 01/12/2026 e guia `docs/GUIA-DEPLOY-BANCO.md` do kit (commit `c5eb3b1`): o RDS foi zerado e recriado com o `01_estrutura.sql` e o `02_carga_perfis.sql` do BDSD; mudanças novas entram como arquivos numerados em `migrations/` do BDSD, validados num PostgreSQL 17.6 limpo e aplicados no RDS pelo GitHub Actions |
+| F25 | Decisão do grupo de Banco de Dados em 02/12/2026: manter o modelo único do `public` (repositório `zzMaverick/BDSD`, commit `a547975`) e não incluir a migração dos schemas `produtos` e `fornecimentos`; os serviços se adaptam ao modelo. Pedidos do grupo para os pontos que não dão para adaptar no código: [zzMaverick/BDSD#7](https://github.com/zzMaverick/BDSD/issues/7), de 03/12/2026 |
 
 Quando F8 divergir de uma orientação do professor (F2, F3, F6, F7), vale a do professor, e a divergência é registrada como pendência para alinhamento com o grupo de Infraestrutura. Quando os próprios arquivos de F8 divergirem entre si, vale o que está implementado (script de tópicos, script do banco e código), e a divergência também é registrada.
 
@@ -242,7 +245,7 @@ Uma mesma empresa pode ter os perfis de fornecedor, comprador e transportadora a
 | RD-01 | Produto | Identificador, nome, categoria, unidade e tipo de transporte, todos obrigatórios | F1, F2, F8 | Confirmado |
 | RD-02 | Produto | Descrição | F4 | Proposto (P-06) |
 | RD-03 | Fornecimento | Identificador, fornecedor (empresa), produto, preço, quantidade, origem (cidade e UF) | F1, F2, F8, F11 | Confirmado |
-| RD-04 | Fornecimento | Preço e quantidades com até 2 casas decimais (`NUMERIC(12,2)` no banco do kit). Quantidades decimais permitem unidades como KG e L. O preço é em reais (BRL) | F8, F4 | Confirmado (moeda: real brasileiro, P-15) |
+| RD-04 | Fornecimento | Preço e quantidades com até 2 casas decimais (`NUMERIC(12,2)` no banco do kit). Quantidades decimais permitem unidades como KG e L. O preço é em reais (BRL). Desde 04/12/2026 (F25), as quantidades são inteiras até 2147483647, porque `public.fornecimento.quantidade_disponivel` é `INT`; o preço continua com 2 casas | F8, F4 | Confirmado (moeda: real brasileiro, P-15) |
 | RD-05 | Categoria | Lista fixa | F1, F16 | Confirmado (conteúdo da lista: P-10) |
 | RD-06 | Estoque do fornecimento | Quantidade disponível e quantidade reservada | F6 | Confirmado (a tabela do kit só tem a disponível: P-28) |
 | RD-07 | Controle de eventos | Tabela `processed_events` (`event_id`, `processed_at`) em cada schema | F8 | Confirmado |
@@ -561,7 +564,7 @@ Pendências resolvidas continuam na tabela, marcadas, para manter o histórico. 
 | P-25 | A transcrição F7 termina no meio de uma frase sobre empresas que têm dois perfis (29:45). Existe continuação? | Grupo (verificar gravação) |
 | P-26 | **Resolvida (F22).** Os tópicos `produto_atualizado` e `produto_excluido` foram criados no Redpanda e registrados no `CONTRACTS.md` pela Infraestrutura na issue #8 (30/11/2026) | |
 | P-27 | **Resolvida pelo F11 e pelo F17.** A Logística propôs ao grupo de Pedidos que o `pedido_criado` leve `tipoTransporte` (copiado do produto), `pesoKg`, `origem` e `destino`, proposta aceita pelo grupo de Pedidos em 19/11/2026 | |
-| P-28 | A tabela `fornecimentos.fornecimento` do kit só tem `quantidade_disponivel`. A reserva exige `quantidade_reservada` e um registro de reservas por pedido (para liberar ou dar baixa na quantidade certa). Proposta testada em [`banco/`](banco/README.md). Na issue #8 (F22), a Infraestrutura indicou que a execução de `docs/banco/01-proposta-ddl-produtos-fornecimentos.sql` no RDS fica com o grupo de Banco de Dados (ver P-38) | Grupo de Banco de Dados, Infraestrutura |
+| P-28 | **Substituída pela P-38 em 04/12/2026.** A tabela `fornecimentos.fornecimento` do kit só tem `quantidade_disponivel`. A reserva exige `quantidade_reservada` e um registro de reservas por pedido (para liberar ou dar baixa na quantidade certa). Proposta testada em [`banco/`](banco/README.md). Na issue #8 (F22), a Infraestrutura indicou que a execução de `docs/banco/01-proposta-ddl-produtos-fornecimentos.sql` no RDS fica com o grupo de Banco de Dados (ver P-38) | Grupo de Banco de Dados, Infraestrutura |
 | P-29 | **Resolvida pelo F14.** O pedido é criado na abertura do leilão ou da negociação, e é ele que reserva o estoque. No leilão, o solicitante é o Mercado (ou o sistema), e o comprador só é definido quando o leilão fecha, com o último lance válido. A compra e venda acontece depois do fechamento. O professor pediu que a Infraestrutura mude o kit, que hoje cria o pedido a partir de `negociacao_fechada`. Para o nosso serviço, nada muda: a reserva já acontece no `pedido_criado` | Infraestrutura; Mercado, Negociação/Leilão e Pedidos (aplicar no kit e no `pedidos-service`) |
 | P-30 | **Resolvida pelo F14.** Fornecedor e comprador cadastram produto. O guia do kit (seção 7.2), que restringe o comprador, precisa ser corrigido, e o Grupo de Teste não deve esperar 403 nesse caso | Infraestrutura, Teste (informar) |
 | P-31 | **Resolvida pelo F10.** Uma empresa tem de 1 a N escopos (`tenant_scope`); o usuário troca o escopo ativo em `POST /api/v1/auth/switch-context`, sem novo login, e o token leva o escopo em `active_scope` | |
@@ -571,7 +574,7 @@ Pendências resolvidas continuam na tabela, marcadas, para manter o histórico. 
 | P-35 | O protótipo do grupo de UX/UI (F13) diverge do contrato dos nossos serviços: tipo de transporte "Rodoviário" (fora da lista `GRANEL`, `REFRIGERADO`, `CARGA_SECA`, `PERIGOSO`); origem do fornecimento como texto livre ("Sorriso - MT") em vez de cidade e UF; produto digitado em vez de escolhido do catálogo; categoria no formulário de fornecimento (é atributo do produto); status "Ativo" e "Pausado" no fornecimento, que não existe (depende da P-11); quantidade com até 3 casas decimais (a API aceita 2). O protótipo não chama as APIs, então nada quebra hoje | Grupo de UX/UI |
 | P-36 | **Resolvida pelo grupo.** O `produtos-service` consome `fornecimento_criado` e marca o produto como movimentado (coluna `movimentado`, DDL v1.4). A alteração e a exclusão usam gravações condicionais e recusam com 409 o produto movimentado (ESP-PRD-001 v2.0) | |
 | P-37 | **Resolvida (F18 e F22).** O `fornecimento_atualizado` e o `reserva_estoque_recusada` foram criados no Redpanda e no `CONTRACTS.md` pela Infraestrutura na issue #8 (30/11/2026), e o Mercado confirmou o consumo de `fornecimento_atualizado` (F18) | |
-| P-38 | **Encaminhada (F21, F22, F23, F24).** Pela decisão do professor (F23), o banco da AWS só muda por migração do repositório do grupo de Banco de Dados. O grupo entregou a migração `docs/banco/02-migracao-produtos-fornecimentos.sql`, que cria os schemas `produtos` e `fornecimentos`, as 9 tabelas dos dois serviços e as permissões, sem depender do `01-init.sql` do kit nem da role `portal_ddl` e sem tocar no `public`. Com o RDS zerado (F24), os nossos schemas não existem mais lá; a versão 1.1 da migração passa no CI do BDSD (sem as roles `svc_*`). Falta o grupo de Banco de Dados incluí-la em `migrations/` do repositório deles; o pipeline aplica no RDS | Banco de Dados |
+| P-38 | **Parcialmente resolvida (F21 a F25).** O grupo de Banco de Dados manteve o modelo do `public` (F25), e os dois serviços foram adaptados a ele em 04/12/2026 (ADR-026 do Relatório Técnico, PR #57). Ficam dois pontos com o grupo de Banco de Dados ([zzMaverick/BDSD#7](https://github.com/zzMaverick/BDSD/issues/7)): `fornecimento.negociacao_id` aceitar nulo, porque a oferta nasce antes da negociação (até lá o cadastro de fornecimento responde 503), e a tabela `processed_events` (CT-E04), sem a qual não há deduplicação de eventos e o cancelamento não devolve estoque. A migração `docs/banco/02-migracao-produtos-fornecimentos.sql` fica como histórico | Banco de Dados |
 
 ---
 
@@ -620,3 +623,4 @@ Pendências resolvidas continuam na tabela, marcadas, para manter o histórico. 
 | 0.16 | 30/11/2026 | Inclusão das fontes F21 (DR-BD-002 v1.0 do grupo de Banco de Dados e issue #1 do QA) e F22 (fechamento da issue #8 e guia de observabilidade AWS da Infraestrutura). P-26, P-27 e P-37 resolvidas; P-28 atualizada; nova pendência P-38 |
 | 0.17 | 01/12/2026 | Decisão do professor sobre o banco da AWS (F23); P-38 encaminhada com a migração `02-migracao-produtos-fornecimentos.sql` |
 | 0.18 | 01/12/2026 | Fonte F24 (RDS zerado e pipeline de migrações do BDSD); P-38 atualizada com a versão 1.1 da migração |
+| 0.19 | 04/12/2026 | Fonte F25 (decisão do grupo de Banco de Dados e BDSD#7). Adaptação dos serviços ao `public`: RD-04 com quantidade inteira, P-28 substituída e P-38 parcialmente resolvida |
