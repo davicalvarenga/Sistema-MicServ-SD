@@ -8,6 +8,7 @@ e mandam para a DLT as mensagens que não conseguem processar.
 
 import json
 import logging
+import os
 import threading
 
 from confluent_kafka import Consumer, KafkaException, Producer
@@ -17,14 +18,30 @@ from adaptadores.telemetria import extrair_contexto_trace, iniciar_span, injetar
 logger = logging.getLogger(__name__)
 
 
+def config_seguranca(env=os.environ) -> dict:
+    # Mesmas variáveis do kit. Sem KAFKA_SECURITY_PROTOCOL fica como antes (sem TLS).
+    protocolo = env.get("KAFKA_SECURITY_PROTOCOL", "").strip().upper()
+    if not protocolo or protocolo == "PLAINTEXT":
+        return {}
+    config = {"security.protocol": protocolo}
+    if "SASL" in protocolo:
+        config["sasl.mechanism"] = env.get("KAFKA_SASL_MECHANISM", "SCRAM-SHA-256")
+        config["sasl.username"] = env.get("KAFKA_SASL_USERNAME", "")
+        config["sasl.password"] = env.get("KAFKA_SASL_PASSWORD", "")
+    if "SSL" in protocolo and env.get("KAFKA_SSL_CAFILE"):
+        config["ssl.ca.location"] = env["KAFKA_SSL_CAFILE"]
+    return config
+
+
 class BarramentoKafka:
     def __init__(self, bootstrap_servers: str, grupo_consumidor: str, timeout_publicacao: float = 10.0):
         self._bootstrap = bootstrap_servers
         self._grupo = grupo_consumidor
         self._timeout = timeout_publicacao
+        self._seguranca = config_seguranca()
         # "logger": os logs da librdkafka passam pelo logging do Python (JSON, como o resto do serviço)
         self._produtor = Producer({"bootstrap.servers": bootstrap_servers, "acks": "all", "enable.idempotence": True,
-                                   "logger": logger})
+                                   "logger": logger, **self._seguranca})
         self._handlers: dict[str, list] = {}
         self._parar = threading.Event()
         self._thread: threading.Thread | None = None
@@ -76,6 +93,7 @@ class BarramentoKafka:
             "enable.auto.commit": False,
             "auto.offset.reset": "earliest",
             "logger": logger,
+            **self._seguranca,
         })
         consumidor.subscribe(list(self._handlers))
         try:
