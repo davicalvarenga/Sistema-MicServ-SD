@@ -10,6 +10,7 @@
 # 3. O deploy automático só roda quando algo muda em servicos/produtos-service.
 #    Para rodar à mão: Actions → "Deploy produtos-service (AWS Integracao)" → Run workflow.
 # 4. O job de testes roda antes do build; sem testes verdes não há deploy.
+# 5. Depois do rolling update, confere o /health/ready na app1 (banco e Kafka de verdade).
 # Os Secrets AWS_ACCESS_KEY_ID e AWS_SECRET_ACCESS_KEY são cadastrados pela Infraestrutura.
 # ==============================================================================
 
@@ -201,3 +202,69 @@ jobs:
           deploy_node "app2"
 
           echo "==> Rolling update de ${SERVICE_NAME}:${IMAGE_TAG} concluido com sucesso!"
+
+      - name: Conferir prontidão na app1 (banco e Kafka)
+        # O /health do rolling update só mostra que o processo subiu. O /health/ready testa o banco e o Kafka.
+        run: |
+          INSTANCE_ID=$(aws ec2 describe-instances \
+            --region "${AWS_REGION}" \
+            --filters \
+              "Name=tag:Ambiente,Values=${ENVIRONMENT}" \
+              "Name=tag:Role,Values=Application" \
+              "Name=tag:Node,Values=app1" \
+              "Name=instance-state-name,Values=running" \
+            --query "Reservations[0].Instances[0].InstanceId" \
+            --output text)
+          if [[ -z "${INSTANCE_ID}" || "${INSTANCE_ID}" == "None" ]]; then
+            echo "==> app1 parada/ausente; nada a conferir."
+            exit 0
+          fi
+
+          # Tenta por até 1 minuto, porque o consumidor do Kafka leva alguns segundos para conectar
+          SCRIPT='import os, sys, time, urllib.request, urllib.error
+          url = "http://localhost:" + os.environ.get("PORT", "8000") + "/health/ready"
+          for tentativa in range(12):
+              try:
+                  print(urllib.request.urlopen(url, timeout=5).read().decode())
+                  sys.exit(0)
+              except urllib.error.HTTPError as erro:
+                  corpo = erro.read().decode()
+              except Exception as erro:
+                  corpo = repr(erro)
+              time.sleep(5)
+          print(corpo)
+          sys.exit(1)'
+          jq -n --arg c "docker exec ${SERVICE_NAME} python -c '${SCRIPT}'" '{commands: [$c]}' > prontidao.json
+
+          COMMAND_ID=$(aws ssm send-command \
+            --region "${AWS_REGION}" \
+            --document-name "AWS-RunShellScript" \
+            --instance-ids "${INSTANCE_ID}" \
+            --comment "Prontidao ${SERVICE_NAME} (app1)" \
+            --parameters file://prontidao.json \
+            --query "Command.CommandId" \
+            --output text)
+
+          for i in $(seq 1 24); do
+            sleep 5
+            STATUS=$(aws ssm get-command-invocation \
+              --region "${AWS_REGION}" \
+              --command-id "${COMMAND_ID}" \
+              --instance-id "${INSTANCE_ID}" \
+              --query "Status" --output text 2>/dev/null || echo "Pending")
+            if [[ "${STATUS}" != "Pending" && "${STATUS}" != "InProgress" && "${STATUS}" != "Delayed" ]]; then
+              break
+            fi
+          done
+
+          aws ssm get-command-invocation \
+            --region "${AWS_REGION}" \
+            --command-id "${COMMAND_ID}" \
+            --instance-id "${INSTANCE_ID}" \
+            --query "[StandardOutputContent, StandardErrorContent]" --output text
+
+          if [[ "${STATUS}" != "Success" ]]; then
+            echo "::error::${SERVICE_NAME} subiu na app1, mas o /health/ready não respondeu 200 (banco ou Kafka indisponível)."
+            exit 1
+          fi
+          echo "==> ${SERVICE_NAME} pronto na app1 (banco e Kafka OK)."

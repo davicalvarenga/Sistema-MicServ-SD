@@ -3,8 +3,10 @@
 **Grupo:** Fornecimento e Produtos
 **Sistema:** Portal B2B Distribuído (disciplina de Sistemas Distribuídos)
 **Integrantes:** Daniel Carvalho Coutinho, Davi Coelho de Alvarenga, Gabriel Vicentte dos Santos Ferreira, Rafael de Castro Noleto
-**Versão:** 0.17 (esboço)
-**Data:** 30/11/2026
+**Versão:** 0.18 (esboço)
+**Data:** 04/12/2026
+
+> **Mudança de 04/12/2026:** os dois serviços passaram a usar as tabelas do schema `public` do grupo de Banco de Dados (repositório `zzMaverick/BDSD`). Onde este relatório fala dos schemas `produtos` e `fornecimentos`, das tabelas `reserva`, `produto_referencia` e `outbox` ou de quantidades decimais, vale a ADR-026, que descreve o modelo atual e o que mudou.
 
 ---
 
@@ -304,7 +306,9 @@ A verificação está em `app/http_comum.py` (`autenticar` e `exigir_escopo`). P
 
 ## 8. Persistência e consistência
 
-Referências: ADR-003, ADR-004, ADR-006, ADR-007, ADR-010.
+Referências: ADR-003, ADR-004, ADR-006, ADR-007, ADR-010, ADR-026.
+
+> **Desde 04/12/2026 (ADR-026):** os serviços gravam nas tabelas `public.produto`, `public.categoria_produto` e `public.fornecimento` do grupo de Banco de Dados, com os mesmos usuários `svc_produtos` e `svc_fornecimentos` e no máximo 5 conexões. A reserva continua atômica, agora direto em `quantidade_disponivel`. Os parágrafos abaixo descrevem o modelo anterior e ficam como histórico.
 
 - Cada serviço usa só o próprio schema, com o usuário `svc_produtos` ou `svc_fornecimentos` (RNF-24) e no máximo 5 conexões por instância (RNF-23).
 - As tabelas são criadas pelo grupo de Banco de Dados com o usuário `portal_ddl`. O grupo de Fornecimento e Produtos não executa DDL.
@@ -324,7 +328,7 @@ Até a aprovação do grupo de Banco de Dados, os serviços usam a proposta de D
 | Evento com formato inválido ou erro persistente | Enviado ao tópico de falha após 3 tentativas | ADR-019, RNF-10 |
 | Pedidos simultâneos para o mesmo fornecimento | Reserva atômica, sem ultrapassar a quantidade disponível | ADR-006, RNF-14 |
 | Pedido maior que o disponível | Reserva recusada e evento `reserva_estoque_recusada` publicado; o grupo de Pedidos cancela o pedido ao recebê-lo (issue #1). O tópico ainda não existe no kit (issue #12) | RN-11, P-16 |
-| Redpanda indisponível no momento da publicação | O evento fica na tabela `outbox` e é publicado quando o Redpanda voltar. O cliente da API não recebe erro por isso | ADR-010 |
+| Redpanda indisponível no momento da publicação | Desde 04/12/2026 não há tabela `outbox`: a gravação no banco fica feita e a API responde 500. Antes, o evento ficava no `outbox` até o Redpanda voltar | ADR-010, ADR-026 |
 | Banco ou Redpanda fora do ar | `/health/ready` responde 503 | RNF-22 |
 
 ---
@@ -413,8 +417,9 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
 | 021 | Uso do kit como base, com as correções da seção 3.4 | Substituída (seção 14) |
 | 022 | Estoque alterado por eventos de pedido e, para repor ou encerrar, pelo fornecedor | Aceita |
 | 023 | Dados de produto e fornecimento que a Logística precisa: origem em cidade e UF e peso unitário | Aceita |
-| 024 | Convivência com o modelo físico DR-BD-002 do grupo de Banco de Dados (manutenção dos schemas `produtos` e `fornecimentos`) | Aceita (sujeita à decisão do professor) |
+| 024 | Convivência com o modelo físico DR-BD-002 do grupo de Banco de Dados (manutenção dos schemas `produtos` e `fornecimentos`) | Substituída pela ADR-026 |
 | 025 | Observabilidade na AWS: logs JSON por requisição, métricas Prometheus por rota e tracing OpenTelemetry/X-Ray com `traceparent` no Kafka | Aceita |
+| 026 | Adaptação dos dois serviços às tabelas do `public` do grupo de Banco de Dados | Aceita (dois pontos dependem do grupo de Banco de Dados) |
 
 ---
 
@@ -568,7 +573,7 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
 - **Contexto:** a linguagem é livre (aula 2, 21:45). O kit entrega boilerplates em FastAPI com Dockerfile e uma biblioteca comum de autenticação, erros, eventos e logs, e diz que os grupos podem removê-los ou alterá-los.
 - **Decisão proposta:** usar Python 3.12 com FastAPI, aproveitando o boilerplate e a biblioteca comum com as correções da seção 3.4.
 - **Alternativas consideradas:** outra linguagem. Exigiria reimplementar o envelope, o padrão de erros, a validação do token e os endpoints técnicos, com mais risco de divergir dos outros grupos.
-- **Evidência na implementação:** `servicos/produtos-service/app` e `servicos/fornecimentos-service/app` (FastAPI 0.115.6); imagem `python:3.12-slim` nos `Dockerfile`.
+- **Evidência na implementação:** `servicos/produtos-service/app` e `servicos/fornecimentos-service/app` (FastAPI 0.140.13 com Starlette 1.10.0 desde 04/12/2026); imagem `python:3.12-slim` nos `Dockerfile`.
 - **Status:** Aceita (implementada em 10/11/2026)
 
 ### ADR-017: Front-ends feitos pelo grupo de UX/UI
@@ -650,6 +655,23 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
 - **Evidência na implementação:** `app/http_comum.py` (`configurar_http`), `adaptadores/telemetria.py`, `adaptadores/kafka.py`, `adaptadores/outbox.py`, `servidor.py` e `tests/test_observabilidade.py` nos dois serviços; `test_outbox_propaga_traceparent_sem_sujar_envelope` em `servicos/fornecimentos-service/tests/test_postgres.py`.
 - **Status:** Aceita
 
+### ADR-026: Adaptação às tabelas do `public` do grupo de Banco de Dados
+
+- **Contexto:** em 01/12/2026, a Infraestrutura recriou o banco da AWS só com o SQL do repositório `zzMaverick/BDSD`, e as tabelas dos nossos serviços deixaram de existir lá. Em 02/12/2026, o grupo de Banco de Dados decidiu manter o modelo único do `public` e pediu que os serviços se adaptassem a ele; a migração da ADR-024 não seria incluída. Os pedidos que restaram estão em [zzMaverick/BDSD#7](https://github.com/zzMaverick/BDSD/issues/7) e o plano de adaptação na issue #52.
+- **Decisão:** mudar só os adaptadores de banco e as validações, sem mudar os campos da API.
+  1. Produtos usa `public.produto` e `public.categoria_produto`. As 8 categorias da RN-09 são criadas na subida do serviço se faltarem, com trava (`pg_advisory_xact_lock`) para as duas instâncias não duplicarem.
+  2. Peso unitário, autor e datas do produto não existem no modelo e voltam `null` na leitura.
+  3. "Com movimentação" passa a ser calculado: o produto tem movimentação se aparece em `fornecimento`, `demanda`, `pedido` ou `processo_negociacao`. Alteração e exclusão são condicionais a isso no próprio comando SQL.
+  4. Fornecimentos usa `public.fornecimento`. Quantidades passam a ser inteiras, até 2147483647 (`INT`). A origem vem do endereço principal da empresa em `public.endereco`; sem endereço, a API responde 422 `EMPRESA_SEM_ENDERECO`.
+  5. A reserva desconta direto de `quantidade_disponivel`, com atualização condicional (ADR-006). `quantidade_reservada` vem sempre 0 na API e nos eventos.
+  6. Idempotência e registro de reservas usam `public.processed_events`, se a tabela existir. Sem ela, o serviço funciona sem deduplicar e o cancelamento não devolve estoque, porque não sabe quanto foi reservado.
+  7. Sem tabela de outbox, os eventos vão ao Kafka logo depois do commit (revisão da ADR-010).
+- **Pontos que dependem do grupo de Banco de Dados ([zzMaverick/BDSD#7](https://github.com/zzMaverick/BDSD/issues/7)):** `fornecimento.negociacao_id` é `NOT NULL`, e a oferta nasce antes da negociação; até isso mudar, o cadastro de fornecimento responde 503 `CADASTRO_INDISPONIVEL`. A tabela `processed_events` (CT-E04) também não existe ainda.
+- **Consequências:** mudam dois contratos com outros grupos (contrato de eventos v2.8): quantidade inteira e `quantidadeReservada` sempre 0. Um `pedido_criado` com quantidade fracionada vai para a `fornecimentos.dlt`. Se o Kafka falhar depois do commit, a API responde 500 com o dado já gravado. A empresa do token precisa existir em `public.empresa`.
+- **Verificação:** suíte completa sobre o `01_estrutura.sql` e o `02_carga_perfis.sql` do BDSD (commit `a547975`) em PostgreSQL 17.6, com as permissões do kit: 71 testes no Produtos e 110 no Fornecimentos. Os testes cobrem o banco como está hoje (cadastro de fornecimento 503) e com os dois ajustes pedidos no BDSD#7 (fluxo completo de reserva, deduplicação, cancelamento, baixa e 5 reservas simultâneas sobre 3 unidades). O CI baixa o mesmo SQL do BDSD e roda a suíte antes de cada deploy.
+- **Evidência na implementação:** `servicos/produtos-service/adaptadores/postgres.py` e `servicos/fornecimentos-service/adaptadores/postgres.py`; validações em `servicos/fornecimentos-service/app/main.py`; `tests/test_postgres.py` nos dois serviços; `.github/workflows/`. PR #57.
+- **Status:** Aceita em 04/12/2026; substitui a ADR-024. Os itens 6 e o cadastro de fornecimento ficam completos quando o BDSD#7 for atendido.
+
 ---
 
 ## 13. Limitações conhecidas, riscos e itens não implementados
@@ -725,6 +747,7 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
 | 0.15 | 30/11/2026 | Novos ADR-024 (convivência validada com o DR-BD-002 do grupo de Banco de Dados e risco operacional no RDS) e ADR-025 (observabilidade AWS: logs JSON por requisição, `/metrics` Prometheus com histograma por rota e OpenTelemetry/X-Ray com `traceparent` no Kafka e outbox). Seções 3.3, 10, 13 e 15 atualizadas |
 | 0.16 | 01/12/2026 | ADR-024 revisada com a decisão do professor sobre o banco da AWS e a migração `02-migracao-produtos-fornecimentos.sql` |
 | 0.17 | 01/12/2026 | ADR-024: revisão com o RDS zerado, o pipeline de migrações do BDSD e a versão 1.1 da migração |
+| 0.18 | 04/12/2026 | Nova ADR-026 (adaptação às tabelas do `public` do grupo de Banco de Dados), que substitui a ADR-024. Notas nas seções 8 e 9 |
 | 0.4 | 10/11/2026 | ADR-012 passa a RS256 com JWKS, conforme o grupo de Autenticação (issues #2 e #13). Seção 7 atualizada |
 | 0.3 | 26/10/2026 | Ligação com o Contrato de Eventos e com a proposta de DDL testada. Verificação do ADR-006 por teste de concorrência |
 | 0.2 | 26/10/2026 | Incorporação do kit de infraestrutura: stack, portas, schemas, tópicos, chaves, envelope, padrão de API e segurança. Nova seção 3.4 com a análise do kit (11 pontos, um verificado por teste). ADR-002, 003, 007, 008, 009, 011, 012, 015, 017 e 019 passam a Aceita. Novos ADR-020, 021 e 022 |
