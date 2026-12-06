@@ -228,6 +228,8 @@ def test_CA21(amb):
     r = amb.cliente.get("/health/ready")
     assert r.status_code == 503 and r.json()["codigo"] == "DEPENDENCIA_INDISPONIVEL"
     assert amb.cliente.get("/health").status_code == 200
+    r = amb.cliente.get("/health/live")
+    assert r.status_code == 200 and r.json()["status"] == "UP"
 
 
 def test_CA22(amb):

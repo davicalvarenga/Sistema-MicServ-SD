@@ -21,16 +21,8 @@ BDSD = os.environ.get("BDSD_DIR")
 
 pytestmark = pytest.mark.skipif(not (ADMIN and BDSD), reason="PG_ADMIN_DSN e BDSD_DIR não definidos")
 
-PEDIDO_BDSD7 = """
-ALTER TABLE public.fornecimento ALTER COLUMN negociacao_id DROP NOT NULL;
-CREATE TABLE IF NOT EXISTS public.processed_events (
-    servico VARCHAR(50) NOT NULL,
-    event_id VARCHAR(64) NOT NULL,
-    processed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT pk_processed_events PRIMARY KEY (servico, event_id)
-);
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.processed_events TO svc_fornecimentos;
-"""
+# Migração proposta ao grupo de BD, a mesma que está em docs/banco/03-migracao-bdsd7.sql
+PEDIDO_BDSD7 = (pathlib.Path(__file__).resolve().parents[3] / "docs" / "banco" / "03-migracao-bdsd7.sql").read_text(encoding="utf-8")
 
 
 def _criar_banco(com_pedido_bdsd7: bool):

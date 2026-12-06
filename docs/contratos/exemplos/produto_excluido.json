@@ -5,12 +5,12 @@
   "timestamp": "2026-10-26T16:00:00.000Z",
   "source": "produtos-service",
   "correlationId": "7f6e5d4c-3b2a-4190-8f7e-6d5c4b3a2910",
-  "aggregateId": "prod-1",
+  "aggregateId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
   "payload": {
-    "produtoId": "prod-1",
+    "produtoId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
     "excluidoPor": {
-      "empresaId": "emp-34",
-      "usuarioId": "usr-7"
+      "empresaId": "5b2e1c7d-8f4a-4e3b-9c6d-1a2b3c4d5e6f",
+      "usuarioId": "8d7c6b5a-4f3e-4d2c-8b1a-0f9e8d7c6b5a"
     },
     "excluidoEm": "2026-10-26T16:00:00.000Z"
   }

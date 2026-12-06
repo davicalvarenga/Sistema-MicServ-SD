@@ -57,7 +57,7 @@ TITULOS = {
     "CADASTRO_INDISPONIVEL": "Cadastro Indisponível",
 }
 
-ROTAS_PUBLICAS = ("/health", "/health/ready", "/metrics", "/docs", "/openapi.json", "/docs/oauth2-redirect")
+ROTAS_PUBLICAS = ("/health", "/health/live", "/health/ready", "/metrics", "/docs", "/openapi.json", "/docs/oauth2-redirect")
 
 _INTEIRO = re.compile(r"^[0-9]+$")
 
@@ -301,6 +301,11 @@ def configurar_http(app: FastAPI, clock: Clock, nome_servico: str, dependencias_
 
     @app.get("/health", include_in_schema=False)
     async def saude():
+        return {"status": "UP", "service": nome_servico, "timestamp": instante(agora_utc(clock))}
+
+    # RNF-05 do kit: /health/live só diz que o processo responde; banco e Kafka ficam no /health/ready
+    @app.get("/health/live", include_in_schema=False)
+    async def vivacidade():
         return {"status": "UP", "service": nome_servico, "timestamp": instante(agora_utc(clock))}
 
     @app.get("/health/ready", include_in_schema=False)

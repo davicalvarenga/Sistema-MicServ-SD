@@ -211,7 +211,7 @@ Proposta do grupo, seguindo o padrão do kit (ADR-020):
 | GET | `/api/v1/fornecimentos?page=&size=&produto_id=` | Comprador ou fornecedor | RF-10, RNF-21 | Proposto |
 | PATCH | `/api/v1/fornecimentos/{id}` | Fornecedor ou administrador da empresa dona da oferta | RF-11, RN-14, RN-15, RN-18 | Implementado (ESP-FRN-001 v2.4) |
 | GET | `/api/v1/fornecimentos/{id}` | Comprador ou fornecedor | RF-10 | Proposto |
-| GET | `/health`, `/health/ready`, `/metrics`, `/docs`, `/openapi.json` | Sem autenticação | RNF-22 | Aceita (F8) |
+| GET | `/health`, `/health/live`, `/health/ready`, `/metrics`, `/docs`, `/openapi.json` | Sem autenticação | RNF-22 | Aceita (F8) |
 
 Códigos de resposta de erro, sempre no formato RFC 7807 (RNF-20): 401 (token ausente, inválido ou expirado), 403 (perfil sem permissão), 404 (recurso inexistente), 422 (dados inválidos, `size` maior que 100, produto inexistente no cadastro de fornecimento ou quantidade maior que a disponível), 429 (limite de requisições do gateway) e 503 (dependência fora do ar em `/health/ready`).
 
@@ -346,7 +346,9 @@ Variáveis de ambiente lidas por `servidor.py`:
 | `DB_PASSWORD` | obrigatória | Senha do usuário do banco |
 | `DB_POOL_MAX` | `5` | Máximo de conexões por instância |
 | `KAFKA_BOOTSTRAP_SERVERS` | `rp-0:9092` | Brokers do Redpanda |
-| `AUTH_JWKS_URL` | `http://gateway:8080/.well-known/jwks.json` | Chaves públicas do serviço de Autenticação |
+| `AUTH_JWKS_URL` | vazio | Lista de URLs do JWKS separadas por vírgula; quando definida, substitui a lista padrão |
+| `JWT_JWKS_URL`, `JWKS_URL` | injetadas pelo compose do kit | Primeiras fontes do JWKS quando `AUTH_JWKS_URL` está vazia |
+| (sem variável) | `http://gateway:8080/.well-known/jwks.json` e `https://identity.matheus-alves.dev/.well-known/jwks.json` | Fontes seguintes da lista padrão; uma fonte fora do ar fica 30 s sem ser consultada e a busca segue para a próxima |
 | `JWT_ISSUER`, `JWT_AUDIENCE` | `identity-service`, `b2b-platform` | Emissor (`iss`) e audiência (`aud`) esperados no token |
 | `PORT` | `8102` ou `8103` | Porta HTTP |
 | `OTEL_SERVICE_NAME` | `produtos-service` ou `fornecimentos-service` | Nome do serviço enviado nos traces OTLP (injetado pelo Compose da AWS) |
@@ -602,9 +604,9 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
 ### ADR-020: Padrão de API do kit de infraestrutura
 
 - **Contexto:** o guia do kit define um padrão comum para todas as APIs, e o Grupo de Teste vai verificar esse padrão.
-- **Decisão:** rotas com prefixo `/api/v1`, erros no formato RFC 7807 com `correlationId` e `timestamp`, paginação com `page` e `size` (máximo 100), endpoints `/health`, `/health/ready`, `/metrics` e `/docs`, cabeçalho `X-Correlation-Id` repassado aos logs e aos eventos, e logs em JSON na saída padrão.
+- **Decisão:** rotas com prefixo `/api/v1`, erros no formato RFC 7807 com `correlationId` e `timestamp`, paginação com `page` e `size` (máximo 100), endpoints `/health`, `/health/live`, `/health/ready`, `/metrics` e `/docs`, cabeçalho `X-Correlation-Id` repassado aos logs e aos eventos, e logs em JSON na saída padrão.
 - **Consequências:** os front-ends e os testes tratam todos os serviços da mesma forma. O padrão de erros do FastAPI para validação precisa ser substituído (seção 3.4, K9).
-- **Evidência na implementação:** `app/http_comum.py`: `configurar_http` (correlation id, métricas, `/health`, `/health/ready`, tratamento de 404 e 405), `resposta_erro` (RFC 7807 com `codigo`, `correlationId` e `timestamp`) e `paginacao`. CA-18 a CA-23 (Produtos) e CA-35 a CA-40 (Fornecimentos).
+- **Evidência na implementação:** `app/http_comum.py`: `configurar_http` (correlation id, métricas, `/health`, `/health/live`, `/health/ready`, tratamento de 404 e 405), `resposta_erro` (RFC 7807 com `codigo`, `correlationId` e `timestamp`) e `paginacao`. CA-18 a CA-23 (Produtos) e CA-35 a CA-40 (Fornecimentos).
 - **Status:** Aceita
 
 ### ADR-021: Uso do kit como base, com correções

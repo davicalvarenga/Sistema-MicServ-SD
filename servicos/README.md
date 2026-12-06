@@ -53,7 +53,9 @@ Os testes criam um banco temporário com o `01_estrutura.sql` e o `02_carga_perf
 | `DB_POOL_MAX` | `5` | Conexões por instância |
 | `KAFKA_BOOTSTRAP_SERVERS` | `rp-0:9092` | Redpanda |
 | `KAFKA_SECURITY_PROTOCOL`, `KAFKA_SASL_MECHANISM`, `KAFKA_SASL_USERNAME`, `KAFKA_SASL_PASSWORD`, `KAFKA_SSL_CAFILE` | vazio | TLS e SASL do Kafka, como na AWS |
-| `AUTH_JWKS_URL` | `http://gateway:8080/.well-known/jwks.json` | Chaves públicas do serviço de Autenticação |
+| `AUTH_JWKS_URL` | vazio | Lista de URLs do JWKS separadas por vírgula; quando definida, substitui a lista padrão |
+| `JWT_JWKS_URL`, `JWKS_URL` | injetadas pelo compose do kit | Primeiras fontes do JWKS quando `AUTH_JWKS_URL` está vazia |
+| (sem variável) | `http://gateway:8080/.well-known/jwks.json` e `https://identity.matheus-alves.dev/.well-known/jwks.json` | Fontes seguintes da lista padrão: o gateway e o servidor do grupo de Autenticação |
 | `JWT_ISSUER`, `JWT_AUDIENCE` | `identity-service`, `b2b-platform` | Emissor (`iss`) e audiência (`aud`) esperados no token |
 | `PORT` | `8102` / `8103` | Porta HTTP |
 

@@ -1,8 +1,8 @@
 # Contrato de Eventos
 
 **Grupo:** Fornecimento e Produtos (`produtos-service` e `fornecimentos-service`)
-**Versão:** 2.8 (proposta para revisão dos grupos que integram com a gente)
-**Data:** 04/12/2026 (versão 1.0: 26/10/2026)
+**Versão:** 2.9 (proposta para revisão dos grupos que integram com a gente)
+**Data:** 06/12/2026 (versão 1.0: 26/10/2026)
 
 Este documento define o conteúdo dos eventos que o grupo publica e o que o grupo precisa receber dos eventos que consome. Ele complementa o catálogo do kit de infraestrutura (`CONTRACTS.md`, commit `630515c`), que define tópicos, chaves e envelope, mas não o `payload`.
 
@@ -58,15 +58,15 @@ Cada evento tem um JSON Schema em [`contratos/schemas/`](contratos/schemas/) e u
   "timestamp": "2026-10-26T14:00:00.000Z",
   "source": "produtos-service",
   "correlationId": "d3b07384-d113-4f9e-8c65-27a36c8d76e4",
-  "aggregateId": "prod-1",
+  "aggregateId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
   "payload": {
-    "produtoId": "prod-1",
+    "produtoId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
     "nome": "Leite integral",
     "categoria": "LATICINIOS",
     "unidade": "L",
     "tipoTransporte": "REFRIGERADO",
     "pesoUnitarioKg": null,
-    "cadastradoPor": { "empresaId": "emp-34", "usuarioId": "usr-7" },
+    "cadastradoPor": { "empresaId": "5b2e1c7d-8f4a-4e3b-9c6d-1a2b3c4d5e6f", "usuarioId": "8d7c6b5a-4f3e-4d2c-8b1a-0f9e8d7c6b5a" },
     "cadastradoEm": "2026-10-26T14:00:00.000Z"
   }
 }
@@ -128,7 +128,7 @@ Na versão 1.0 deste contrato, `origem` era texto livre. A mudança para objeto 
 | `operacao` | `RESERVA`, `LIBERACAO`, `BAIXA`, `REPOSICAO` ou `ENCERRAMENTO` | `RESERVA`: pedido criado. `LIBERACAO`: pedido cancelado. `BAIXA`: venda concluída. `REPOSICAO`: o fornecedor repôs quantidade. `ENCERRAMENTO`: o fornecedor encerrou a oferta e o disponível foi zerado; a quantidade reservada continua |
 | `quantidadeMovimentada` | número | Quanto a operação movimentou |
 | `quantidadeDisponivel` | número | Saldo disponível **depois** da operação, nunca negativo |
-| `quantidadeReservada` | número | Saldo reservado **depois** da operação |
+| `quantidadeReservada` | número | Sempre 0 desde a versão 2.8: a reserva desconta direto do disponível |
 | `pedidoId` | texto ou nulo | Pedido que causou a mudança; nulo em `REPOSICAO` e `ENCERRAMENTO` |
 | `atualizadoEm` | data e hora | Momento da mudança |
 
@@ -142,15 +142,15 @@ O evento traz o saldo completo, e não só a diferença. Assim, quem consome nã
   "timestamp": "2026-10-26T14:10:00.000Z",
   "source": "fornecimentos-service",
   "correlationId": "b7c6d5e4-f3a2-4b1c-9d0e-8f7a6b5c4d3e",
-  "aggregateId": "forn-55",
+  "aggregateId": "9c8b7a65-4321-4fed-8cba-9876543210fe",
   "payload": {
-    "fornecimentoId": "forn-55",
-    "produtoId": "prod-1",
-    "fornecedorId": "emp-34",
+    "fornecimentoId": "9c8b7a65-4321-4fed-8cba-9876543210fe",
+    "produtoId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    "fornecedorId": "5b2e1c7d-8f4a-4e3b-9c6d-1a2b3c4d5e6f",
     "operacao": "RESERVA",
     "quantidadeMovimentada": 3000,
     "quantidadeDisponivel": 12000,
-    "quantidadeReservada": 3000,
+    "quantidadeReservada": 0,
     "pedidoId": "4f1c2b3a-9d8e-4c7b-a6f5-1e2d3c4b5a69",
     "atualizadoEm": "2026-10-26T14:10:00.000Z"
   }
@@ -297,3 +297,4 @@ Depois de 3 tentativas com espera de 1, 2 e 4 segundos, a mensagem vai para `pro
 | 2.6 | 26/11/2026 | Instantes dos eventos com milissegundos (seção 1). No teste no kit com o `mercado-service`, a liberação de uma reserva, a reposição e a mudança de preço publicadas no mesmo segundo chegaram com o mesmo instante, e o Mercado, que só aplica instante maior que o último, ficou com o estoque antigo (100 em vez de 120). Corrigido nos dois serviços (ESP-PRD-001 2.4, ESP-FRN-001 2.3). Nenhum schema muda |
 | 2.7 | 29/11/2026 | Resposta do grupo de Compra e Demanda: contrato v2.6 aprovado; `demanda-service` consome `produto_excluido` e, opcionalmente, `produto_atualizado`, e não consome `estoque_atualizado` (seções 2.2, 2.4 e 5). Nenhum schema muda |
 | 2.8 | 04/12/2026 | Adaptação ao banco do grupo de BD (issue #52). Quantidades passam a ser inteiras: `quantidadeDisponivel`, `quantidadeMovimentada`, `quantidadeReservada` e `quantidadeSolicitada` saem sem casas decimais, e o `pedido_criado` com `quantidade` fracionada vai para a DLT. `quantidadeReservada` é sempre 0 (a reserva desconta do disponível). A `origem` vem do endereço principal da empresa. Os schemas continuam válidos (inteiro é `number`). **Afeta Mercado e Pedidos** |
+| 2.9 | 06/12/2026 | Exemplos com IDs em UUID, como os serviços geram, e `quantidadeReservada` 0 no `estoque_atualizado`. Os schemas do Mercado passaram a exigir UUID e quantidade inteira; os nossos exemplos agora passam neles. Nenhum schema nosso muda |

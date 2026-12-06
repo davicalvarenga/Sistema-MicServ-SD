@@ -5,7 +5,7 @@ import os
 
 import uvicorn
 
-from adaptadores.chaves_jwks import ChavesJwks
+from adaptadores.chaves_jwks import ChavesJwks, fontes_jwks
 from adaptadores.kafka import BarramentoKafka
 from adaptadores.postgres import RepositorioProdutosPostgres
 from adaptadores.relogio import RelogioSistema
@@ -28,7 +28,7 @@ def main() -> None:
         kafka,
         RelogioSistema(),
         repositorio,
-        ChavesJwks(os.environ.get("AUTH_JWKS_URL", "http://gateway:8080/.well-known/jwks.json")),
+        ChavesJwks(fontes_jwks(os.environ), user_agent=f"portal-b2b-{NOME_SERVICO}"),
         emissor=os.environ.get("JWT_ISSUER", EMISSOR_PADRAO),
         audiencia=os.environ.get("JWT_AUDIENCE", AUDIENCIA_PADRAO),
     )

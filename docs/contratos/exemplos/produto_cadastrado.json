@@ -5,17 +5,17 @@
   "timestamp": "2026-10-26T14:00:00.000Z",
   "source": "produtos-service",
   "correlationId": "d3b07384-d113-4f9e-8c65-27a36c8d76e4",
-  "aggregateId": "prod-1",
+  "aggregateId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
   "payload": {
-    "produtoId": "prod-1",
+    "produtoId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
     "nome": "Leite integral",
     "categoria": "LATICINIOS",
     "unidade": "L",
     "tipoTransporte": "REFRIGERADO",
     "pesoUnitarioKg": null,
     "cadastradoPor": {
-      "empresaId": "emp-34",
-      "usuarioId": "usr-7"
+      "empresaId": "5b2e1c7d-8f4a-4e3b-9c6d-1a2b3c4d5e6f",
+      "usuarioId": "8d7c6b5a-4f3e-4d2c-8b1a-0f9e8d7c6b5a"
     },
     "cadastradoEm": "2026-10-26T14:00:00.000Z"
   }

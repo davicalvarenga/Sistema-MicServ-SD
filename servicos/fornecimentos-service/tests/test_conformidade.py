@@ -444,6 +444,8 @@ def test_CA38(amb):
     amb.repo.pronto = False
     r = amb.cliente.get("/health/ready")
     assert r.status_code == 503 and r.json()["codigo"] == "DEPENDENCIA_INDISPONIVEL"
+    r = amb.cliente.get("/health/live")
+    assert r.status_code == 200 and r.json()["status"] == "UP"
 
 
 def test_CA39(amb):
