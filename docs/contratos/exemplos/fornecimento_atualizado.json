@@ -5,11 +5,11 @@
   "timestamp": "2026-11-16T10:00:00.000Z",
   "source": "fornecimentos-service",
   "correlationId": "1e2d3c4b-5a69-4788-9a0b-c1d2e3f4a5b6",
-  "aggregateId": "forn-55",
+  "aggregateId": "9c8b7a65-4321-4fed-8cba-9876543210fe",
   "payload": {
-    "fornecimentoId": "forn-55",
-    "fornecedorId": "emp-34",
-    "produtoId": "prod-1",
+    "fornecimentoId": "9c8b7a65-4321-4fed-8cba-9876543210fe",
+    "fornecedorId": "5b2e1c7d-8f4a-4e3b-9c6d-1a2b3c4d5e6f",
+    "produtoId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
     "unidade": "L",
     "preco": 6.2,
     "quantidadeDisponivel": 20000,
@@ -18,8 +18,8 @@
       "uf": "GO"
     },
     "atualizadoPor": {
-      "empresaId": "emp-34",
-      "usuarioId": "usr-7"
+      "empresaId": "5b2e1c7d-8f4a-4e3b-9c6d-1a2b3c4d5e6f",
+      "usuarioId": "8d7c6b5a-4f3e-4d2c-8b1a-0f9e8d7c6b5a"
     },
     "atualizadoEm": "2026-11-16T10:00:00.000Z"
   }

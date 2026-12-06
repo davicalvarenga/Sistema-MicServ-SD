@@ -100,3 +100,51 @@ def test_jwks_fora_do_ar_lanca_excecao():
     servidor.parar()
     with pytest.raises(jwt.PyJWKClientConnectionError):
         ChavesJwks(url).obter("chave-1")
+
+
+def test_segunda_fonte_conhece_a_chave(servidor):
+    outro = ServidorJwks()
+    outro.chaves = {"chave-2": OUTRA_PUBLICA}
+    try:
+        chaves = ChavesJwks(f"{servidor.url},{outro.url}")
+        assert chaves.obter("chave-1").public_numbers() == PUBLICA.public_numbers()
+        assert chaves.obter("chave-2").public_numbers() == OUTRA_PUBLICA.public_numbers()
+        assert chaves.obter("inventado") is None  # as duas responderam e nenhuma conhece
+    finally:
+        outro.parar()
+
+
+def test_fonte_fora_do_ar_e_pulada_por_um_tempo(servidor):
+    caido = ServidorJwks()
+    url_caida = caido.url
+    caido.parar()
+    relogio = RelogioFalso()
+    chaves = ChavesJwks([url_caida, servidor.url], relogio=relogio)
+    assert chaves.obter("chave-1") is not None
+    chaves._fontes[0].cliente.get_signing_keys = lambda **_: pytest.fail("fonte caída consultada dentro do intervalo")
+    assert chaves.obter("chave-1") is not None
+    relogio.agora += 30
+    with pytest.raises(pytest.fail.Exception):
+        chaves.obter("chave-1")  # passado o intervalo, tenta a fonte caída de novo
+
+
+def test_todas_as_fontes_fora_do_ar_lanca_excecao():
+    urls = []
+    for _ in range(2):
+        s = ServidorJwks()
+        urls.append(s.url)
+        s.parar()
+    with pytest.raises(jwt.PyJWKClientConnectionError):
+        ChavesJwks(urls).obter("chave-1")
+
+
+def test_fontes_vindas_do_ambiente():
+    from adaptadores.chaves_jwks import JWKS_GATEWAY, JWKS_SERVIDOR_AUTENTICACAO, fontes_jwks
+
+    assert fontes_jwks({}) == [JWKS_GATEWAY, JWKS_SERVIDOR_AUTENTICACAO]
+    kit = "http://usuarios-service:8101/.well-known/jwks.json"
+    assert fontes_jwks({"JWT_JWKS_URL": kit, "JWKS_URL": kit}) == [kit, JWKS_GATEWAY, JWKS_SERVIDOR_AUTENTICACAO]
+    assert fontes_jwks({"AUTH_JWKS_URL": " http://a/jwks.json , http://b/jwks.json ", "JWT_JWKS_URL": kit}) == [
+        "http://a/jwks.json", "http://b/jwks.json"]
+    with pytest.raises(ValueError):
+        ChavesJwks(" , ")

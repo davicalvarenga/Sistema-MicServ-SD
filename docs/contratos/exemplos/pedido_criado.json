@@ -8,11 +8,11 @@
   "aggregateId": "4f1c2b3a-9d8e-4c7b-a6f5-1e2d3c4b5a69",
   "payload": {
     "pedidoId": "4f1c2b3a-9d8e-4c7b-a6f5-1e2d3c4b5a69",
-    "negociacaoId": "neg-7788",
+    "negociacaoId": "2c1b0a9f-8e7d-4c6b-a5f4-e3d2c1b0a9f8",
     "compradorId": null,
-    "fornecedorId": "emp-34",
-    "fornecimentoId": "forn-55",
-    "produtoId": "prod-1",
+    "fornecedorId": "5b2e1c7d-8f4a-4e3b-9c6d-1a2b3c4d5e6f",
+    "fornecimentoId": "9c8b7a65-4321-4fed-8cba-9876543210fe",
+    "produtoId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
     "quantidade": 3000,
     "valorTotal": 16500.0,
     "status": "CRIADO"

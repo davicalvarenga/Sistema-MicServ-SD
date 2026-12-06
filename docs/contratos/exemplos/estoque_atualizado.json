@@ -5,15 +5,15 @@
   "timestamp": "2026-10-26T14:10:00.000Z",
   "source": "fornecimentos-service",
   "correlationId": "b7c6d5e4-f3a2-4b1c-9d0e-8f7a6b5c4d3e",
-  "aggregateId": "forn-55",
+  "aggregateId": "9c8b7a65-4321-4fed-8cba-9876543210fe",
   "payload": {
-    "fornecimentoId": "forn-55",
-    "produtoId": "prod-1",
-    "fornecedorId": "emp-34",
+    "fornecimentoId": "9c8b7a65-4321-4fed-8cba-9876543210fe",
+    "produtoId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    "fornecedorId": "5b2e1c7d-8f4a-4e3b-9c6d-1a2b3c4d5e6f",
     "operacao": "RESERVA",
     "quantidadeMovimentada": 3000,
     "quantidadeDisponivel": 12000,
-    "quantidadeReservada": 3000,
+    "quantidadeReservada": 0,
     "pedidoId": "4f1c2b3a-9d8e-4c7b-a6f5-1e2d3c4b5a69",
     "atualizadoEm": "2026-10-26T14:10:00.000Z"
   }

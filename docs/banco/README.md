@@ -22,6 +22,8 @@ O grupo de Banco de Dados decidiu manter o modelo único do `public` ([zzMaveric
 1. `fornecimento.negociacao_id` aceitar nulo. Hoje o cadastro de fornecimento responde 503 `CADASTRO_INDISPONIVEL`, porque o fornecedor publica a oferta antes de existir negociação.
 2. Criar `processed_events (servico, event_id)`. O serviço procura a tabela e passa a usá-la sozinho quando ela existir.
 
+Os dois ajustes estão prontos em [`03-migracao-bdsd7.sql`](03-migracao-bdsd7.sql), para entrar em `migrations/` do BDSD. Pode rodar mais de uma vez e só concede permissões às roles `svc_*` que existirem, então passa na validação do pipeline deles (PostgreSQL 17.6 sem roles). Testada em 06/12/2026 sobre o `01_estrutura.sql` e o `02_carga_perfis.sql` (commit `a547975`), aplicada duas vezes sem roles e duas vezes com roles; os testes de banco do fornecimentos-service usam esse mesmo arquivo.
+
 **Dependência do serviço de Autenticação:** `fornecimento.fornecedor_id` aponta para `public.empresa`. A empresa do token (`tenant_id`) precisa existir lá, com endereço principal em `public.endereco`.
 
 **Testes:** os testes de banco criam o `public` com o `01_estrutura.sql` e o `02_carga_perfis.sql` do BDSD (commit `a547975`) num PostgreSQL 17.6. No fornecimentos-service, cada cenário roda no banco como está e no banco com o ajuste da BDSD#7.

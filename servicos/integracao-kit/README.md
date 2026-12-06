@@ -136,7 +136,7 @@ O workflow roda os testes, constrói a imagem e a varre com o Trivy: qualquer vu
 
 **Varredura de 03/12/2026 (Trivy 0.58.1).** O PyJWT 2.10.1 tinha uma vulnerabilidade crítica (CVE-2026-102268) e foi atualizado para 2.14.0; o `cryptography` foi de 44.0.0 para 50.0.2 (quatro vulnerabilidades altas). Depois disso, as duas imagens têm 0 críticas. Ficam vulnerabilidades altas, que não barram o deploy: três no `starlette` (exigem atualizar o FastAPI) e duas em bibliotecas do sistema da imagem base (`libzstd1` e `zlib1g`).
 
-**Variáveis.** O `docker-compose.aws.yml` do kit injeta as que os nossos serviços leem: `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_POOL_MAX`, `KAFKA_BOOTSTRAP_SERVERS`, `PORT` e `SERVICE_NAME`. `JWT_SECRET_KEY` e `JWT_ALGORITHM` (HS256) não são usadas: o token é RS256, validado pelo JWKS. O `AUTH_JWKS_URL` não é injetado, e o padrão (`http://gateway:8080/.well-known/jwks.json`) vale na AWS, porque o gateway também se chama `gateway` no compose de lá.
+**Variáveis.** O `docker-compose.aws.yml` do kit injeta as que os nossos serviços leem: `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_POOL_MAX`, `KAFKA_BOOTSTRAP_SERVERS`, `PORT` e `SERVICE_NAME`. `JWT_SECRET_KEY` e `JWT_ALGORITHM` (HS256) não são usadas: o token é RS256, validado pelo JWKS. O compose do kit injeta `JWT_JWKS_URL` e `JWKS_URL`, e os serviços consultam essas URLs primeiro; depois tentam o gateway (`http://gateway:8080/.well-known/jwks.json`) e o servidor do grupo de Autenticação (`https://identity.matheus-alves.dev/.well-known/jwks.json`). Uma fonte fora do ar fica 30 s sem ser consultada. `AUTH_JWKS_URL`, quando definida, substitui essa lista.
 
 **O que depende da Infraestrutura antes do primeiro deploy:**
 
@@ -144,7 +144,7 @@ O workflow roda os testes, constrói a imagem e a varre com o Trivy: qualquer vu
 2. Banco do RDS: os serviços usam as tabelas do `public` (adaptação de 04/12/2026, issue #52). O cadastro de fornecimento ainda depende do grupo de BD aceitar `negociacao_id` nulo e criar `processed_events` ([zzMaverick/BDSD#7](https://github.com/zzMaverick/BDSD/issues/7)); até lá ele responde 503 `CADASTRO_INDISPONIVEL`.
 3. Criar no Redpanda da AWS os tópicos `reserva_estoque_recusada`, `produto_atualizado`, `produto_excluido` e `fornecimento_atualizado` (K14), com 3 partições.
 
-**Autenticação.** Enquanto o serviço de Autenticação não estiver no ar na AWS, a rota do JWKS não responde, e as rotas autenticadas dos nossos serviços respondem 503 `DEPENDENCIA_INDISPONIVEL`. `/health` e `/health/ready` não exigem token.
+**Autenticação.** Enquanto o serviço de Autenticação não estiver no ar na AWS, a rota do JWKS não responde, e as rotas autenticadas dos nossos serviços respondem 503 `DEPENDENCIA_INDISPONIVEL`. `/health`, `/health/live` e `/health/ready` não exigem token.
 
 **Endereço:** `https://portal-b2b-integracao-alb-869163583.us-east-2.elb.amazonaws.com/api/v1/produtos` e `.../api/v1/fornecimentos`.
 

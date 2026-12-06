@@ -8,7 +8,7 @@
   "aggregateId": "7a6b5c4d-3e2f-4a1b-9c8d-0e1f2a3b4c5d",
   "payload": {
     "pedidoId": "7a6b5c4d-3e2f-4a1b-9c8d-0e1f2a3b4c5d",
-    "fornecimentoId": "forn-55",
+    "fornecimentoId": "9c8b7a65-4321-4fed-8cba-9876543210fe",
     "quantidadeSolicitada": 20000,
     "quantidadeDisponivel": 12000,
     "motivo": "ESTOQUE_INSUFICIENTE",
