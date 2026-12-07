@@ -4,6 +4,13 @@ Como rodar o `produtos-service` e o `fornecimentos-service` dentro do kit de inf
 
 > **Banco (04/12/2026):** os serviços passaram a usar as tabelas do `public` do grupo de Banco de Dados, o mesmo banco que o kit cria desde o commit `9d0f36c`. Não é mais preciso fixar o kit no `0db9f36` nem aplicar a nossa proposta de DDL.
 
+> **Situação em 07/12/2026.** O passo a passo abaixo foi escrito para os commits `90085b3` e `b23af3b` do kit e não foi executado de novo no kit atual (`5dd25b5`). No `5dd25b5`:
+> - o banco local do kit aplica só o `01_estrutura.sql` e o `02_carga_perfis.sql` do BDSD, sem as migrations. O cadastro de fornecimento precisa da `008` (sem ela, 503 `CADASTRO_INDISPONIVEL`). Aplique as migrations do `zzMaverick/BDSD` (commit `ecb46be`, `migrations/001` a `016`, em ordem) no `portal_b2b` depois de subir o `pg-primary`;
+> - as senhas dos serviços no `.env` do kit passaram a se chamar `SVC_PRODUTOS_PASSWORD` e `SVC_FORNECIMENTOS_PASSWORD`;
+> - pela leitura do código: o `synchronous_standby_names` saiu do compose (K12), o gateway tem a rota do JWKS (K13) e os quatro tópicos estão no `init_topics.sh` (K14). O K15 continua: o script ainda termina cada criação com `|| true` e imprime "inicializados com sucesso" (tabela no fim deste arquivo).
+>
+> O `teste_fumaca.py` foi atualizado em 07/12/2026 para o modelo atual (empresas em `public.empresa`, origem gravada em `public.endereco`, reserva direto na quantidade disponível, sem outbox) e passou nas 26 verificações em duas rodadas seguidas num ambiente equivalente: PostgreSQL 17.6 com o BDSD `ecb46be`, Redpanda v24.1.8 e duas instâncias de cada serviço. O passo 7 (outbox) saiu: desde a versão 2.6 das ESPs não há outbox, e o evento vai ao Redpanda depois do commit.
+
 | Arquivo | Para que serve |
 |---|---|
 | [`docker-compose.override.yml`](docker-compose.override.yml) | Troca o build dos contêineres `app1-produtos`, `app2-produtos`, `app1-fornecimentos` e `app2-fornecimentos` do kit pelos nossos serviços, passa as variáveis de que eles precisam Não altera nenhum arquivo do kit |
@@ -83,17 +90,21 @@ Resultado esperado: os quatro contêineres `Up` e `(healthy)`. Se algum ficar `u
 docker compose $F run --rm --no-deps -v "$PWD/teste-chaves:/t:ro" -v "$PWD/../Sistema-MicServ-SD/servicos/integracao-kit:/script:ro" app1-produtos python /script/teste_fumaca.py executar
 ```
 
-Resultado esperado: 18 linhas `OK` e `RESULTADO: TUDO OK`. O teste:
+O teste grava duas empresas de teste em `public.empresa` com o usuário do banco do contêiner (no ambiente real, quem grava é o Identity). Fora do kit, as URLs e o broker podem ser trocados pelas variáveis `FUMACA_PRODUTOS`, `FUMACA_FORNECIMENTOS` e `FUMACA_BROKER` (detalhes no início do arquivo).
+
+Resultado esperado: 26 linhas `OK` e `RESULTADO: TUDO OK`. O teste:
 
 - confere a prontidão das quatro instâncias;
 - recusa um token HS256 e um token do login ainda sem empresa (403);
 - cadastra um produto numa instância e o consulta na outra;
 - confere que o token de visão de grupo econômico consulta (200), mas não cadastra (403 `CONTEXTO_DE_GRUPO_NAO_PERMITIDO`);
-- espera o `produto_cadastrado` chegar ao Fornecimentos pelo Redpanda e cadastra um fornecimento;
+- confere os erros do cadastro de fornecimento: empresa fora de `public.empresa` (422 `EMPRESA_NAO_CADASTRADA`), empresa sem endereço e sem `origem` (422 `EMPRESA_SEM_ENDERECO`), UF inválida e quantidade com decimal (422 `DADOS_INVALIDOS`);
+- espera o `produto_cadastrado` chegar ao Fornecimentos pelo Redpanda e cadastra um fornecimento com `origem`, que vira o endereço principal da empresa em `public.endereco`; a oferta seguinte usa esse endereço;
 - espera o `fornecimento_criado` chegar ao Produtos e confere que a alteração do produto passa a ser recusada (409);
-- publica `pedido_criado` e `pedido_atualizado` (cancelamento) e confere a reserva e a liberação do estoque;
+- publica `pedido_criado` e `pedido_atualizado` (cancelamento) e confere a reserva (100 para 96, `quantidade_reservada` 0) e a liberação; o mesmo pedido repetido não reserva duas vezes, e um pedido acima do saldo gera `reserva_estoque_recusada`;
 - repõe a oferta e muda o preço (`PATCH`);
-- lê no Redpanda os eventos publicados, inclusive o `grupoId` do `fornecimento_criado`.
+- lê no Redpanda os eventos publicados, inclusive o `grupoId` do `fornecimento_criado`;
+- confere que o produto com oferta não pode ser excluído (409).
 
 Se a verificação "produto chegou ao fornecimentos" falhar, confira se o tópico `produto_cadastrado` existe com 3 partições e se o grupo consumidor recebeu partições dele:
 
@@ -103,18 +114,7 @@ docker exec portal-b2b-rp-0 rpk group describe fornecimentos-service --brokers r
 
 O esperado é `STATE Stable`, `MEMBERS 2` e linhas de `produto_cadastrado` na tabela. Em 16/11/2026, essa verificação falhou porque o `init_topics.sh` rodou antes de os três brokers estarem prontos e não criou o `produto_cadastrado` (K15). O tópico acabou criado sozinho na primeira publicação, com 1 partição, e o consumidor só o enxerga quando renova os metadados, o que leva até 5 minutos no padrão da biblioteca. É a causa provável da falha de 12/11/2026 registrada na issue #24, mas não temos o log daquela rodada para confirmar.
 
-**7. Outbox com o Redpanda fora (opcional).** Com o Redpanda parado, o cadastro continua respondendo 201 e o evento espera na tabela `produtos.outbox`. Quando o Redpanda volta, o evento é publicado sozinho.
-
-```bash
-docker stop portal-b2b-rp-0 portal-b2b-rp-1 portal-b2b-rp-2
-docker compose $F run --rm --no-deps -v "$PWD/teste-chaves:/t:ro" -v "$PWD/../Sistema-MicServ-SD/servicos/integracao-kit:/script:ro" app1-produtos python /script/teste_fumaca.py executar
-docker exec portal-b2b-pg-primary psql -U portal_admin -d portal_b2b -c "SELECT topico, chave, publicado_em FROM produtos.outbox WHERE publicado_em IS NULL"
-docker start portal-b2b-rp-0 portal-b2b-rp-1 portal-b2b-rp-2
-```
-
-Com o Redpanda parado, o teste de fumaça falha na prontidão e na chegada ao Fornecimentos, mas o cadastro do produto responde 201, e a consulta mostra o evento pendente. Alguns segundos depois do `docker start` (entre 6 e 25 segundos nos nossos testes), a mesma consulta volta vazia.
-
-**8. Encerrar.** O `-v` apaga os volumes, e o banco começa do zero na próxima subida.
+**7. Encerrar.** O `-v` apaga os volumes, e o banco começa do zero na próxima subida.
 
 ```bash
 docker compose $F down -v
@@ -144,9 +144,11 @@ O workflow roda os testes, constrói a imagem e a varre com o Trivy: qualquer vu
 2. Banco do RDS: os serviços usam as tabelas do `public` e os schemas `fornecimentos` e `produtos` das migrações 008 e 012 do BDSD. Sem a 008 aplicada no RDS, o cadastro de fornecimento responde 503 `CADASTRO_INDISPONIVEL`. O cadastro também precisa da empresa do token em `public.empresa`, com endereço principal.
 3. Criar no Redpanda da AWS os tópicos `reserva_estoque_recusada`, `produto_atualizado`, `produto_excluido` e `fornecimento_atualizado` (K14), com 3 partições.
 
-**Autenticação.** Enquanto o serviço de Autenticação não estiver no ar na AWS, a rota do JWKS não responde, e as rotas autenticadas dos nossos serviços respondem 503 `DEPENDENCIA_INDISPONIVEL`. `/health`, `/health/live` e `/health/ready` não exigem token.
+Em 07/12/2026, os itens 1 a 3 já estavam feitos: os deploys rodam, o RDS tem as migrations 001 a 016 do BDSD e os tópicos estão no `init_topics.sh` do kit.
 
-**Endereço:** `https://portal-b2b-integracao-alb-869163583.us-east-2.elb.amazonaws.com/api/v1/produtos` e `.../api/v1/fornecimentos`.
+**Autenticação.** Sem o JWKS no ar, as rotas autenticadas dos nossos serviços respondem 503 `DEPENDENCIA_INDISPONIVEL`. Em 07/12/2026, o JWKS da AWS respondia 200, e um token assinado por outra chave foi recusado com 401 `TOKEN_INVALIDO`. `/health`, `/health/live` e `/health/ready` não exigem token.
+
+**Endereço:** `https://portal-b2b-integracao-alb-846612406.us-east-2.elb.amazonaws.com/api/v1/produtos` e `.../api/v1/fornecimentos`. O certificado é autoassinado (no `curl`, use `-k`).
 
 ## Problemas encontrados no kit
 
