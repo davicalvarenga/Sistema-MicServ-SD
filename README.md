@@ -1,6 +1,6 @@
 # Fornecimento e Produtos | Portal B2B Distribuído
 
-Microsserviços de **Produtos** e **Fornecimentos** do Portal B2B Distribuído, trabalho da disciplina de Sistemas Distribuídos, ministrada pelo professor Dr. André Luiz Barreto Esperidião. O portal é dividido entre vários grupos da turma, e os módulos se comunicam por eventos no Redpanda, compatível com a API do Apache Kafka.
+Microsserviços de **Produtos** e **Fornecimentos** do Portal B2B Distribuído, trabalho da disciplina de Sistemas Distribuídos. O portal é dividido entre vários grupos da turma, e os módulos se comunicam por eventos no Redpanda, compatível com a API do Apache Kafka.
 
 ## Integrantes
 
