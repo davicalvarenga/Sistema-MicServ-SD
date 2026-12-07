@@ -9,7 +9,8 @@ Onde fica cada dado (migração 008_fornecimentos.sql do BDSD, resposta à BDSD#
   o fornecimentoId da API e dos eventos é o id dela. public.fornecimento é a oferta dentro de uma
   negociação e quem grava lá é o Mercado, que liga as duas em fornecimentos.fornecimento_oferta;
 - a unidade vem de public.produto e a origem do endereço principal da empresa (public.endereco); se houver
-  mais de um principal, vale o que tem cidade e UF;
+  mais de um principal, vale o que tem cidade e UF. Sem nenhum, a cidade e a UF informadas no cadastro da
+  oferta viram o endereço principal da empresa;
 - reservar desconta direto da quantidade da oferta (UPDATE condicional, saldo nunca negativo);
 - os eventos já processados (CT-E04) e o registro das reservas ficam em fornecimentos.processed_events.
   As reservas usam a chave "res:<pedido>:<situação>:<quantidade>".
@@ -161,6 +162,32 @@ class RepositorioFornecimentosPostgres:
                                "ORDER BY (coalesce(btrim(cidade), '') = '' OR coalesce(btrim(estado), '') = ''), id LIMIT 1",
                                (eid,), "um")
         return _origem(*linha) if linha else None
+
+    def definir_origem_da_empresa(self, empresa_id: str, origem: dict) -> dict:
+        """Grava cidade e UF informadas no cadastro da oferta como endereço principal da empresa.
+
+        Só é chamado quando a empresa não tem principal com cidade e UF. Completa o principal que já existe
+        (por exemplo, só com coordenadas) ou cria um. Deve rodar dentro de transacao(): a trava por empresa
+        evita dois endereços criados por cadastros simultâneos.
+        """
+        eid = _uuid(empresa_id)
+        if eid is None:
+            raise ErroApi(422, "EMPRESA_NAO_CADASTRADA", f"Empresa {empresa_id} não está cadastrada.")
+        self._executar("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"endereco:{eid}",), "um")
+        atual = self.origem_da_empresa(eid)
+        if atual is not None:
+            return atual  # outro cadastro gravou antes
+        try:
+            linha = self._executar(
+                "UPDATE public.endereco SET cidade = %s, estado = %s WHERE id = (SELECT id FROM public.endereco "
+                "WHERE empresa_id = %s AND principal ORDER BY id LIMIT 1) RETURNING id",
+                (origem["cidade"], origem["uf"], eid), "um")
+            if linha is None:
+                self._executar("INSERT INTO public.endereco (empresa_id, tipo, cidade, estado, principal) "
+                               "VALUES (%s, 'ORIGEM', %s, %s, TRUE)", (eid, origem["cidade"], origem["uf"]))
+        except errors.ForeignKeyViolation:
+            raise ErroApi(422, "EMPRESA_NAO_CADASTRADA", f"Empresa {empresa_id} não está cadastrada.")
+        return {"cidade": origem["cidade"], "uf": origem["uf"]}
 
     def inserir_fornecimento(self, fornecimento: dict) -> None:
         if _uuid(fornecimento["fornecedor_id"]) is None:

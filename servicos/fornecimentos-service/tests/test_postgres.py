@@ -220,6 +220,84 @@ def test_dois_enderecos_principais_vale_o_que_tem_cidade_e_uf(bdsd):
     assert repo.obter_fornecimento(r.json()["fornecimento_id"])["origem"] == {"cidade": "Jataí", "uf": "GO"}
 
 
+def _nova_empresa(banco, cnpj, endereco_so_com_coordenadas=False):
+    empresa = str(uuid.uuid4())
+    with psycopg2.connect(banco.dsn_admin) as conexao, conexao.cursor() as cursor:
+        cursor.execute("INSERT INTO public.empresa (id, razao_social, cnpj, email, senha_hash) VALUES (%s, %s, %s, %s, 'x')",
+                       (empresa, f"Empresa {cnpj}", cnpj, f"{cnpj}@teste.com"))
+        if endereco_so_com_coordenadas:
+            cursor.execute("INSERT INTO public.endereco (empresa_id, latitude, longitude, principal) "
+                           "VALUES (%s, -17.79, -50.92, TRUE)", (empresa,))
+    return empresa
+
+
+def _enderecos(banco, empresa):
+    with psycopg2.connect(banco.dsn_admin) as conexao, conexao.cursor() as cursor:
+        cursor.execute("SELECT tipo, cidade, estado, latitude IS NOT NULL, principal FROM public.endereco "
+                       "WHERE empresa_id = %s ORDER BY id", (empresa,))
+        return cursor.fetchall()
+
+
+def test_origem_informada_vira_o_endereco_da_empresa(bdsd):
+    from tests.conftest import auth
+
+    _, _, cliente = bdsd.cliente()
+    corpo = {"produto_id": bdsd.produto, "preco": 1.0, "quantidade_disponivel": 1}
+    sem_endereco = _nova_empresa(bdsd, "44444444000104")
+    so_coordenadas = _nova_empresa(bdsd, "55555555000105", endereco_so_com_coordenadas=True)
+    for empresa in (sem_endereco, so_coordenadas):
+        r = cliente.post("/api/v1/fornecimentos", headers=auth(tenant=empresa), json=corpo)
+        assert r.status_code == 422 and r.json()["codigo"] == "EMPRESA_SEM_ENDERECO"
+        r = cliente.post("/api/v1/fornecimentos", headers=auth(tenant=empresa), json={**corpo, "origem": {"cidade": "Jataí", "uf": "GO"}})
+        assert r.status_code == 201 and r.json()["origem"] == {"cidade": "Jataí", "uf": "GO"}
+        r = cliente.post("/api/v1/fornecimentos", headers=auth(tenant=empresa), json=corpo)
+        assert r.status_code == 201 and r.json()["origem"] == {"cidade": "Jataí", "uf": "GO"}
+    # sem endereço: cria um principal; só com coordenadas: completa o mesmo, sem perder as coordenadas
+    assert _enderecos(bdsd, sem_endereco) == [("ORIGEM", "Jataí", "GO", False, True)]
+    assert _enderecos(bdsd, so_coordenadas) == [(None, "Jataí", "GO", True, True)]
+
+
+def test_origem_informada_para_empresa_nao_cadastrada(bdsd):
+    from tests.conftest import auth
+
+    _, _, cliente = bdsd.cliente()
+    empresa = str(uuid.uuid4())
+    r = cliente.post("/api/v1/fornecimentos", headers=auth(tenant=empresa),
+                     json={"produto_id": bdsd.produto, "preco": 1.0, "quantidade_disponivel": 1,
+                           "origem": {"cidade": "Jataí", "uf": "GO"}})
+    assert r.status_code == 422 and r.json()["codigo"] == "EMPRESA_NAO_CADASTRADA"
+    assert _enderecos(bdsd, empresa) == []
+
+
+def test_oferta_que_falha_nao_deixa_endereco(bdsd):
+    from tests.conftest import auth
+
+    _, _, cliente = bdsd.cliente()
+    empresa = _nova_empresa(bdsd, "66666666000106")
+    r = cliente.post("/api/v1/fornecimentos", headers=auth(tenant=empresa),
+                     json={"produto_id": str(uuid.uuid4()), "preco": 1.0, "quantidade_disponivel": 1,
+                           "origem": {"cidade": "Jataí", "uf": "GO"}})
+    assert r.status_code == 422 and r.json()["codigo"] == "PRODUTO_INEXISTENTE"
+    assert _enderecos(bdsd, empresa) == []
+
+
+def test_cadastros_simultaneos_criam_um_endereco_so(bdsd):
+    from tests.conftest import auth
+
+    empresa = _nova_empresa(bdsd, "77777777000107")
+    corpo = {"produto_id": bdsd.produto, "preco": 1.0, "quantidade_disponivel": 1, "origem": {"cidade": "Jataí", "uf": "GO"}}
+    _, _, cliente = bdsd.cliente()
+    respostas = []
+    threads = [threading.Thread(target=lambda: respostas.append(
+        cliente.post("/api/v1/fornecimentos", headers=auth(tenant=empresa), json=corpo).status_code)) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert respostas == [201] * 4
+    assert _enderecos(bdsd, empresa) == [("ORIGEM", "Jataí", "GO", False, True)]
+
+
 def test_reservas_concorrentes_nao_deixam_saldo_negativo(bdsd):
     from tests.conftest import pedido_criado
 

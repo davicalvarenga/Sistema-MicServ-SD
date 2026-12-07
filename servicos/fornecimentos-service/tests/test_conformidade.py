@@ -106,11 +106,44 @@ def test_CA05(amb):
     assert publicadas(amb, "fornecimento_criado")[0]["message"]["payload"]["origem"] == {"cidade": "Anápolis", "uf": "GO"}
 
 
+SEM_ORIGEM = {"produto_id": "PROD-1", "preco": 5.5, "quantidade_disponivel": 15000}
+
+
 def test_empresa_sem_endereco(amb):
     amb.repo.sem_endereco.add("EMP-34")
-    r = cadastrar(amb)
-    assert r.status_code == 422 and r.json()["codigo"] == "EMPRESA_SEM_ENDERECO"
+    for corpo in (SEM_ORIGEM, {**SEM_ORIGEM, "origem": None}):
+        r = cadastrar(amb, corpo)
+        assert r.status_code == 422 and r.json()["codigo"] == "EMPRESA_SEM_ENDERECO"
     assert amb.repo.estado["fornecimentos"] == {} and amb.bus.publicadas == []
+
+
+def test_empresa_sem_endereco_usa_a_origem_informada(amb):
+    amb.repo.sem_endereco.add("EMP-34")
+    r = cadastrar(amb, {**SEM_ORIGEM, "origem": {"cidade": "  Jataí ", "uf": " GO ", "pais": "BR"}})
+    assert r.status_code == 201 and r.json()["origem"] == {"cidade": "Jataí", "uf": "GO"}
+    assert publicadas(amb, "fornecimento_criado")[0]["message"]["payload"]["origem"] == {"cidade": "Jataí", "uf": "GO"}
+    # vira o endereço da empresa: a próxima oferta não precisa informar
+    assert amb.repo.origem_da_empresa("EMP-34") == {"cidade": "Jataí", "uf": "GO"}
+    r = cadastrar(amb, SEM_ORIGEM)
+    assert r.status_code == 201 and r.json()["origem"] == {"cidade": "Jataí", "uf": "GO"}
+
+
+@pytest.mark.parametrize("origem", [
+    "Jataí-GO", {"cidade": "   ", "uf": "GO"}, {"cidade": "a" * 101, "uf": "GO"}, {"cidade": "Jataí"},
+    {"cidade": "Jataí", "uf": "go"}, {"cidade": "Jataí", "uf": "XX"}, {"cidade": 10, "uf": "GO"},
+])
+def test_origem_informada_invalida(amb, origem):
+    amb.repo.sem_endereco.add("EMP-34")
+    r = cadastrar(amb, {**SEM_ORIGEM, "origem": origem})
+    assert r.status_code == 422 and r.json()["codigo"] == "DADOS_INVALIDOS"
+    assert amb.repo.estado["fornecimentos"] == {} and amb.bus.publicadas == []
+    assert amb.repo.origem_da_empresa("EMP-34") is None
+
+
+def test_origem_invalida_e_ignorada_quando_a_empresa_tem_endereco(amb):
+    # compatível com clientes que mandam origem em outro formato: com endereço, o campo não é lido
+    r = cadastrar(amb, {**SEM_ORIGEM, "origem": "Outra-SP"})
+    assert r.status_code == 201 and r.json()["origem"] == {"cidade": "Goiânia", "uf": "GO"}
 
 
 def test_CA06(amb):

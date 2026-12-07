@@ -3,7 +3,7 @@
 **Grupo:** Fornecimento e Produtos
 **Sistema:** Portal B2B Distribuído (disciplina de Sistemas Distribuídos)
 **Integrantes:** Daniel Carvalho Coutinho, Davi Coelho de Alvarenga, Gabriel Vicentte dos Santos Ferreira, Rafael de Castro Noleto
-**Versão:** 0.20 (esboço)
+**Versão:** 0.21 (esboço)
 **Data:** 04/12/2026
 
 > **Mudança de 04/12/2026:** os dois serviços passaram a usar as tabelas do schema `public` do grupo de Banco de Dados (repositório `zzMaverick/BDSD`). Onde este relatório fala dos schemas `produtos` e `fornecimentos`, das tabelas `reserva`, `produto_referencia` e `outbox` ou de quantidades decimais, vale a ADR-026, que descreve o modelo atual e o que mudou.
@@ -681,6 +681,7 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
   - Verificação: suíte completa sobre o baseline e as migrações 001 a 012 do BDSD em PostgreSQL 17.6 (77 testes no Produtos e 114 no Fornecimentos), mais um banco só com o baseline para as respostas sem as migrações. O CI usa o mesmo commit do BDSD.
   - Continua pendente fora do nosso grupo: ninguém grava em `public.empresa`, e a oferta tem chave estrangeira para ela.
   - Atualização de 07/12/2026: o grupo de BD aplicou a sugestão do item 3 como `013_leitura_ofertas_produtos.sql` (BDSD `0c58e32`), e o CI passou a usar esse commit. Quando a empresa tem mais de um endereço principal, a origem da oferta vem do que tem cidade e UF. Quem grava `public.empresa` está em discussão em Matheus-Allvz/Identity-Service#40.
+  - Cidade e UF: o tenant do Identity só guarda coordenadas. Quando a empresa não tem endereço principal com cidade e UF, o cadastro da oferta aceita `origem` e o fornecimentos-service grava esse endereço em `public.endereco`, na mesma transação da oferta (ESP-FRN 2.9).
 
 ---
 
@@ -757,6 +758,7 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
 | 0.15 | 30/11/2026 | Novos ADR-024 (convivência validada com o DR-BD-002 do grupo de Banco de Dados e risco operacional no RDS) e ADR-025 (observabilidade AWS: logs JSON por requisição, `/metrics` Prometheus com histograma por rota e OpenTelemetry/X-Ray com `traceparent` no Kafka e outbox). Seções 3.3, 10, 13 e 15 atualizadas |
 | 0.16 | 01/12/2026 | ADR-024 revisada com a decisão do professor sobre o banco da AWS e a migração `02-migracao-produtos-fornecimentos.sql` |
 | 0.17 | 01/12/2026 | ADR-024: revisão com o RDS zerado, o pipeline de migrações do BDSD e a versão 1.1 da migração |
+| 0.21 | 07/12/2026 | ADR-026: `origem` opcional no cadastro da oferta, gravada como endereço principal da empresa quando ela não tem cidade e UF |
 | 0.20 | 07/12/2026 | ADR-026: migração 013 do BDSD aplicada (leitura das ofertas pelo `svc_produtos`), CI no BDSD `0c58e32` e escolha do endereço principal com cidade e UF |
 | 0.19 | 07/12/2026 | ADR-026 revisada: oferta em `fornecimentos.oferta`, eventos processados em `fornecimentos.processed_events` e peso em `produtos.produto_detalhe` (migrações 008 e 012 do BDSD) |
 | 0.18 | 04/12/2026 | Nova ADR-026 (adaptação às tabelas do `public` do grupo de Banco de Dados), que substitui a ADR-024. Notas nas seções 8 e 9 |

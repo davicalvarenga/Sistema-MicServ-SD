@@ -103,6 +103,11 @@ class FakeRepoFornecimentos:
             return None
         return copy.deepcopy(self.origens.get(empresa_id, {"cidade": "Goiânia", "uf": "GO"}))
 
+    def definir_origem_da_empresa(self, empresa_id, origem):
+        self.sem_endereco.discard(empresa_id)
+        self.origens[empresa_id] = copy.deepcopy(origem)
+        return copy.deepcopy(origem)
+
     def inserir_fornecimento(self, fornecimento):
         if self.falhar_insercao:
             raise RuntimeError("banco indisponível")
