@@ -14,7 +14,7 @@
 |---|---|
 | Escopo do grupo | `produtos-service` (catálogo de produtos) e `fornecimentos-service` (ofertas e estoque) |
 | Situação geral | Os dois serviços foram adaptados ao banco do grupo de Banco de Dados e estão na AWS, rodando sobre as migrations 001 a 016 do BDSD. O que dependia do banco foi resolvido: a oferta fica em `fornecimentos.oferta` (migration 008), os eventos processados em `fornecimentos.processed_events` e o `svc_produtos` lê as ofertas (migration 013) |
-| Bloqueio principal | O teste com usuários reais na AWS. O Identity da AWS ainda não tem empresas nem usuários, e a cópia das empresas para `public.empresa` (Identity-Service#40) ainda não está no ar |
+| Bloqueio principal | `public.empresa`. A oferta tem chave estrangeira para essa tabela, e ninguém grava nela de forma contínua. A migration 016 do BDSD fez uma cópia única das empresas do Identity, quando ele ainda não tinha nenhuma, e a sincronização que o BDSD descreve (Identity-Service#40) ainda não existe no código do Identity. Na AWS, toda oferta recebe 422 `EMPRESA_NAO_CADASTRADA` até isso mudar (seção 5) |
 
 ---
 
@@ -75,11 +75,37 @@ O teste de ponta a ponta cobre:
 - os eventos no Redpanda;
 - o bloqueio de alteração e exclusão de produto com oferta.
 
-O teste na AWS com usuário real ainda não foi possível (seção 6).
+O teste na AWS com usuário real ainda não foi possível (seções 5.2 e 7).
 
 ---
 
-## 5. Correções do que informamos ao grupo de Banco de Dados
+## 5. Problemas com o banco de dados
+
+### 5.1 Linha do tempo e efeito para nós
+
+| Data | O que aconteceu | Efeito |
+|---|---|---|
+| 01/12 | A Infraestrutura recriou o banco da AWS só com o modelo do grupo de BD | As tabelas dos nossos serviços foram apagadas |
+| 02/12 | O grupo de BD manteve o modelo do `public` e não incluiu a nossa migração | Adaptamos os dois serviços ao `public` (#57) |
+| 03/12 | Pedimos ao grupo de BD a oferta sem negociação e a `processed_events` ([BDSD#7](https://github.com/zzMaverick/BDSD/issues/7)) | O cadastro de oferta respondia 503 na AWS |
+| 07/12 | Migrations 008, 013, 015 e 016 no RDS; BDSD#7 fechada | O cadastro voltou a funcionar, mas só para empresas que estejam em `public.empresa` |
+
+De 01/12 a 07/12, nenhuma oferta pôde ser cadastrada na AWS.
+
+### 5.2 Erros e lacunas na documentação do BDSD
+
+Conferido no commit `ecb46be` do [zzMaverick/BDSD](https://github.com/zzMaverick/BDSD) e no `308ffa8` do Identity-Service, em 07/12:
+
+| # | Onde | O que diz | O problema |
+|---|---|---|---|
+| 1 | Migrations 015 e 016 (cabeçalhos) | A sincronização do Identity copia as empresas para `public.empresa` e cobre as cadastradas depois da carga | Essa sincronização não existe no código do Identity: nenhum arquivo do `308ffa8` grava em `public.empresa`. A 016 é carga única e não copiou nada, porque o Identity da AWS não tinha empresas. Empresas criadas agora não chegam a `public.empresa` |
+| 2 | `README.md`, seção "Schema usuarios" | "O `usuarios-service` não usa `public.empresa` nem `public.perfil`" | A migration 015 dá ao Identity escrita em `public.empresa` e `public.empresa_perfil` e leitura em `public.perfil`, justamente para ele usá-las. A frase ficou desatualizada |
+| 3 | `README.md`, tabela "Arquivos" e seções | Descreve os arquivos 00 a 06 e as migrations 001 a 004 e 007 | Não lista a pasta `migrations/` nem explica as migrations 005, 006 e 008 a 016. As que nos afetam (008, 012, 013 e 016) só estão documentadas nos comentários dos próprios arquivos |
+| 4 | `README.md`, primeiro parágrafo | 13 tabelas, 25 FKs e 19 índices | Os números valem só para o baseline (`01_estrutura.sql`). Com as migrations, o banco do RDS tem também os schemas `usuarios`, `demanda`, `fornecimentos`, `produtos` e outros |
+
+O item 1 é o que nos impede de cadastrar ofertas na AWS. Os itens 2 a 4 confundem quem lê o README para saber o que existe no banco.
+
+### 5.3 Correções do que nós informamos ao grupo de BD
 
 Na [BDSD#7](https://github.com/zzMaverick/BDSD/issues/7), na [BDSD#2](https://github.com/zzMaverick/BDSD/issues/2) e nos scripts de `docs/banco/`, alguns pontos estavam errados ou deixaram de valer:
 
@@ -89,7 +115,7 @@ Na [BDSD#7](https://github.com/zzMaverick/BDSD/issues/7), na [BDSD#2](https://gi
 | 2 | BDSD#7: "uma única tabela `processed_events` no `public`, com uma coluna para o serviço, atende os 9 grupos". A pergunta 2 do Status Report 02 repetiu a ideia | O CT-E04 pede a tabela por serviço. Uma tabela única no `public` misturaria os registros dos grupos | A tabela ficou no schema `fornecimentos` (migration 008), só para o nosso serviço |
 | 3 | BDSD#7: "produto movimentado" pelas referências em `fornecimento`, `pedido`, `demanda` e `processo_negociacao` | Ficou incompleto depois da 008: a oferta passou a ficar em `fornecimentos.oferta`, que o `svc_produtos` não podia ler | Pedimos a leitura (`docs/banco/03`), aplicada como migration 013 |
 | 4 | BDSD#7: a origem da oferta viria do endereço principal da empresa | Ninguém grava cidade e UF em `public.endereco`. O Identity confirmou que isso está fora do escopo dele (Identity-Service#40) | A oferta aceita `origem` no corpo, que vira o endereço da empresa (ESP-FRN 2.9) |
-| 5 | `docs/banco/04`: a cópia das empresas do Identity "destrava os testes na AWS" | O Identity da AWS não tinha nenhuma empresa. A cópia, aplicada como migration 016, não copiou nada | Falta o Identity cadastrar empresas na AWS e colocar a cópia contínua no ar (seção 6) |
+| 5 | `docs/banco/04`: a cópia das empresas do Identity "destrava os testes na AWS" | O Identity da AWS não tinha nenhuma empresa. A cópia, aplicada como migration 016, não copiou nada | Falta o Identity cadastrar empresas na AWS e implementar a cópia contínua (seções 5.2 e 7) |
 | 6 | BDSD#2: teste da nossa DDL em PostgreSQL 16.2 | O banco da AWS é PostgreSQL 17.6 | Os testes seguintes (BDSD#7 e os scripts de `docs/banco/`) foram feitos em 17.6. A BDSD#2 foi fechada em 03/12, quando a proposta de schemas próprios deixou de valer |
 
 Continuam corretos:
@@ -102,7 +128,7 @@ Continuam corretos:
 
 | # | Ação | Responsável |
 |---|---|---|
-| 1 | Revisar e fazer o merge do #66 | Grupo |
+| 1 | Comentar na BDSD#7 a correção da seção 5.3 e apontar os itens da seção 5.2 | Davi |
 | 2 | Testar na AWS com usuário real (script `teste-e2e-aws.ps1`, já com o Rafael) assim que o Identity tiver empresas e usuários lá | Grupo e grupo de Autenticação |
 | 3 | Pedir ao UX/UI que a tela de oferta aceite só quantidade inteira e cidade de até 100 caracteres (#22) | Grupo |
 | 4 | Lembrar a Infraestrutura do K15: o `init_topics.sh` ainda imprime sucesso quando a criação de um tópico falha (#12) | Grupo |
@@ -113,7 +139,8 @@ Continuam corretos:
 
 | Grupo | O que falta | Efeito para nós | Issue |
 |---|---|---|---|
-| Autenticação | Colocar no ar a cópia das empresas para `public.empresa` e cadastrar empresas e usuários no Identity da AWS | Sem empresa em `public.empresa`, a oferta recebe 422 `EMPRESA_NAO_CADASTRADA`, e sem usuário não há token real para testar | Identity-Service#40 |
+| Autenticação | Implementar a sincronização das empresas para `public.empresa`, descrita nas migrations 015 e 016, e cadastrar empresas e usuários no Identity da AWS. O `308ffa8` trouxe o primeiro administrador e a carga de usuários de teste pela API, mas não a sincronização | Sem empresa em `public.empresa`, a oferta recebe 422 `EMPRESA_NAO_CADASTRADA`, e sem usuário não há token real para testar | Identity-Service#40 |
+| Banco de Dados | Corrigir o README do BDSD (seção 5.2, itens 2 a 4). Se a sincronização do Identity atrasar, rodar a carga da 016 de novo depois que as empresas forem criadas | O README descreve um banco diferente do que está no RDS | [BDSD#7](https://github.com/zzMaverick/BDSD/issues/7) |
 | UX/UI | O protótipo aceita quantidade com 2 casas decimais e cidade com até 255 caracteres | A API recusa os dois (422) | #22 |
 | Infraestrutura | K15 no `init_topics.sh` | Tópico pode faltar sem aviso numa subida nova do kit | #12 |
 | Autenticação | Padrão único para o corpo de erro (`code` ou `codigo`) | O front-end trata dois formatos | #30 |
@@ -125,6 +152,6 @@ Continuam corretos:
 
 | Risco | Efeito | Tratamento |
 |---|---|---|
-| Identity sem empresas e usuários na AWS perto da entrega | Não há teste com token real na AWS | Teste de ponta a ponta local com o mesmo banco e o mesmo Redpanda (seção 4); script pronto para rodar na AWS assim que houver usuário |
+| Sincronização das empresas e usuários na AWS não ficarem prontos até a entrega | Nenhuma oferta cadastrada na AWS e nenhum teste com token real lá | Teste de ponta a ponta local com o mesmo banco e o mesmo Redpanda (seção 4); script pronto para rodar na AWS assim que houver usuário |
 | Endereço da empresa vindo da primeira oferta | A cidade informada pelo fornecedor vira o endereço da empresa, também usado pela Logística | Registrado na ESP-FRN 2.9 e no Relatório Técnico (ADR-026); o campo só é lido quando a empresa não tem endereço |
 | Token continua válido por até 15 minutos depois de logout ou bloqueio | Empresa bloqueada ainda opera nesse intervalo | Aceito e registrado no Relatório Técnico (issue #34) |
