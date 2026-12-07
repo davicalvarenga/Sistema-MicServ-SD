@@ -34,10 +34,10 @@ jobs:
       - name: Instalar dependências
         run: pip install -r requirements-dev.txt
       - name: Baixar o SQL do banco do grupo de BD
-        # Mesmo SQL do RDS (zzMaverick/BDSD, commit a547975 de 03/12/2026); os testes de banco criam o public com ele
+        # Mesmo SQL do RDS (zzMaverick/BDSD, commit 6532bbb de 06/12/2026): baseline e migrations 001 a 012
         run: |
           git init -q "$RUNNER_TEMP/bdsd"
-          git -C "$RUNNER_TEMP/bdsd" fetch -q --depth 1 https://github.com/zzMaverick/BDSD a547975188707517ef68bc4df4fa25acf4d6974e
+          git -C "$RUNNER_TEMP/bdsd" fetch -q --depth 1 https://github.com/zzMaverick/BDSD 6532bbbb38db0ae3ab06bad31571c964e76471cb
           git -C "$RUNNER_TEMP/bdsd" checkout -q FETCH_HEAD
       - name: Testes de conformidade e de integração com PostgreSQL
         env:
