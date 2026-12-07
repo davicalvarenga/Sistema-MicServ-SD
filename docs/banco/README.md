@@ -25,6 +25,8 @@ Sem a migração 008 no banco, as rotas do fornecimentos-service que usam o banc
 
 **Dependência do serviço de Autenticação:** `fornecimentos.oferta.fornecedor_id` aponta para `public.empresa`, e hoje nenhum serviço grava nessa tabela (o Identity grava em `usuarios.tenant`). A empresa do token (`tenant_id`) precisa existir lá, com endereço principal em `public.endereco`.
 
+**Carga de teste:** [`04-carga-teste-empresas.sql`](04-carga-teste-empresas.sql) copia as empresas de `usuarios.tenant` para `public.empresa` com o mesmo id, junto com os perfis (`empresa_perfil`) e um endereço principal de teste. Destrava os testes na AWS até a solução definitiva. Testada em 07/12/2026 sobre o BDSD `6532bbb`: rodou duas vezes sem duplicar, e o fornecimentos-service cadastrou uma oferta com o token de um tenant copiado.
+
 **Testes:** os testes de banco aplicam o `01_estrutura.sql`, o `02_carga_perfis.sql` e as `migrations/` 001 a 012 do BDSD (commit `6532bbb`) num PostgreSQL 17.6, na ordem do pipeline deles. Um banco só com o baseline confere a resposta sem as migrações.
 
 ---
