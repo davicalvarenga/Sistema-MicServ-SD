@@ -8,7 +8,8 @@ Onde fica cada dado (migração 008_fornecimentos.sql do BDSD, resposta à BDSD#
 - a oferta publicada pelo fornecedor fica em fornecimentos.oferta (preço, quantidade, ativo e criado_em);
   o fornecimentoId da API e dos eventos é o id dela. public.fornecimento é a oferta dentro de uma
   negociação e quem grava lá é o Mercado, que liga as duas em fornecimentos.fornecimento_oferta;
-- a unidade vem de public.produto e a origem do endereço principal da empresa (public.endereco);
+- a unidade vem de public.produto e a origem do endereço principal da empresa (public.endereco); se houver
+  mais de um principal, vale o que tem cidade e UF;
 - reservar desconta direto da quantidade da oferta (UPDATE condicional, saldo nunca negativo);
 - os eventos já processados (CT-E04) e o registro das reservas ficam em fornecimentos.processed_events.
   As reservas usam a chave "res:<pedido>:<situação>:<quantidade>".
@@ -36,7 +37,7 @@ SELECT = ("SELECT f.id::text, f.fornecedor_id::text, f.produto_id::text, p.unida
           "f.quantidade, e.cidade, e.estado, f.criado_em "
           "FROM fornecimentos.oferta f JOIN public.produto p ON p.id = f.produto_id "
           "LEFT JOIN LATERAL (SELECT cidade, estado FROM public.endereco WHERE empresa_id = f.fornecedor_id AND principal "
-          "ORDER BY id LIMIT 1) e ON TRUE")
+          "ORDER BY (coalesce(btrim(cidade), '') = '' OR coalesce(btrim(estado), '') = ''), id LIMIT 1) e ON TRUE")
 
 
 def _uuid(valor) -> str | None:
@@ -156,7 +157,8 @@ class RepositorioFornecimentosPostgres:
         eid = _uuid(empresa_id)
         if eid is None:
             return None
-        linha = self._executar("SELECT cidade, estado FROM public.endereco WHERE empresa_id = %s AND principal ORDER BY id LIMIT 1",
+        linha = self._executar("SELECT cidade, estado FROM public.endereco WHERE empresa_id = %s AND principal "
+                               "ORDER BY (coalesce(btrim(cidade), '') = '' OR coalesce(btrim(estado), '') = ''), id LIMIT 1",
                                (eid,), "um")
         return _origem(*linha) if linha else None
 

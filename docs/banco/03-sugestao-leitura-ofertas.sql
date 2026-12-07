@@ -1,4 +1,5 @@
 -- Sugestão ao grupo de Banco de Dados (zzMaverick/BDSD), para entrar em migrations/ depois da 012.
+-- Aplicada em 07/12/2026 como migrations/013_leitura_ofertas_produtos.sql (BDSD 0c58e32). Fica só como registro.
 -- O produtos-service não deixa alterar nem excluir produto que já tem fornecimento (RN da ESP-PRD-001).
 -- Desde a 008, a oferta do fornecedor fica em fornecimentos.oferta, que o svc_produtos não pode ler:
 -- a exclusão continua barrada pela chave estrangeira, mas a alteração passa e o campo
