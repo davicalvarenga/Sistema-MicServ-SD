@@ -3,7 +3,7 @@
 **Grupo:** Fornecimento e Produtos
 **Sistema:** Portal B2B Distribuído (disciplina de Sistemas Distribuídos)
 **Integrantes:** Daniel Carvalho Coutinho, Davi Coelho de Alvarenga, Gabriel Vicentte dos Santos Ferreira, Rafael de Castro Noleto
-**Versão:** 0.18 (esboço)
+**Versão:** 0.19 (esboço)
 **Data:** 04/12/2026
 
 > **Mudança de 04/12/2026:** os dois serviços passaram a usar as tabelas do schema `public` do grupo de Banco de Dados (repositório `zzMaverick/BDSD`). Onde este relatório fala dos schemas `produtos` e `fornecimentos`, das tabelas `reserva`, `produto_referencia` e `outbox` ou de quantidades decimais, vale a ADR-026, que descreve o modelo atual e o que mudou.
@@ -672,7 +672,14 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
 - **Consequências:** mudam dois contratos com outros grupos (contrato de eventos v2.8): quantidade inteira e `quantidadeReservada` sempre 0. Um `pedido_criado` com quantidade fracionada vai para a `fornecimentos.dlt`. Se o Kafka falhar depois do commit, a API responde 500 com o dado já gravado. A empresa do token precisa existir em `public.empresa`.
 - **Verificação:** suíte completa sobre o `01_estrutura.sql` e o `02_carga_perfis.sql` do BDSD (commit `a547975`) em PostgreSQL 17.6, com as permissões do kit: 71 testes no Produtos e 110 no Fornecimentos. Os testes cobrem o banco como está hoje (cadastro de fornecimento 503) e com os dois ajustes pedidos no BDSD#7 (fluxo completo de reserva, deduplicação, cancelamento, baixa e 5 reservas simultâneas sobre 3 unidades). O CI baixa o mesmo SQL do BDSD e roda a suíte antes de cada deploy.
 - **Evidência na implementação:** `servicos/produtos-service/adaptadores/postgres.py` e `servicos/fornecimentos-service/adaptadores/postgres.py`; validações em `servicos/fornecimentos-service/app/main.py`; `tests/test_postgres.py` nos dois serviços; `.github/workflows/`. PR #57.
-- **Status:** Aceita em 04/12/2026; substitui a ADR-024. Os itens 6 e o cadastro de fornecimento ficam completos quando o BDSD#7 for atendido.
+- **Status:** Aceita em 04/12/2026; substitui a ADR-024. Revisada em 07/12/2026 (abaixo).
+- **Revisão de 07/12/2026:** o grupo de Banco de Dados respondeu ao BDSD#7 sem mudar o baseline, com as migrações `008_fornecimentos.sql` e `012_produto_detalhe.sql` (BDSD, commit `6532bbb`).
+  - A oferta do fornecedor fica em `fornecimentos.oferta` (preço, quantidade, ativo e data de criação), e o `fornecimentoId` da API e dos eventos é o `id` dela. `public.fornecimento` passa a ser a oferta dentro de uma negociação, gravada pelo Mercado e ligada à oferta por `fornecimentos.fornecimento_oferta`. Isso substitui os itens 4 e 5 acima na parte do armazenamento; a reserva continua sendo um desconto condicional, agora em `fornecimentos.oferta.quantidade`.
+  - O item 6 passa a usar `fornecimentos.processed_events` (só `event_id`), que sempre existe com a migração 008. Sem ela no banco, as rotas respondem 503 `CADASTRO_INDISPONIVEL`.
+  - O item 2 muda para o peso: ele fica em `produtos.produto_detalhe` (o Pedidos e a Logística leem dali). Sem a 012 no banco, o peso volta `null`.
+  - O item 3 inclui `fornecimentos.oferta` quando o `svc_produtos` pode lê-la. Hoje a 008 não dá essa leitura; a sugestão está em `docs/banco/03-sugestao-leitura-ofertas.sql`. Enquanto isso, a chave estrangeira da oferta impede a exclusão e a API responde 409.
+  - Verificação: suíte completa sobre o baseline e as migrações 001 a 012 do BDSD em PostgreSQL 17.6 (77 testes no Produtos e 114 no Fornecimentos), mais um banco só com o baseline para as respostas sem as migrações. O CI usa o mesmo commit do BDSD.
+  - Continua pendente fora do nosso grupo: ninguém grava em `public.empresa`, e a oferta tem chave estrangeira para ela.
 
 ---
 
@@ -749,6 +756,7 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
 | 0.15 | 30/11/2026 | Novos ADR-024 (convivência validada com o DR-BD-002 do grupo de Banco de Dados e risco operacional no RDS) e ADR-025 (observabilidade AWS: logs JSON por requisição, `/metrics` Prometheus com histograma por rota e OpenTelemetry/X-Ray com `traceparent` no Kafka e outbox). Seções 3.3, 10, 13 e 15 atualizadas |
 | 0.16 | 01/12/2026 | ADR-024 revisada com a decisão do professor sobre o banco da AWS e a migração `02-migracao-produtos-fornecimentos.sql` |
 | 0.17 | 01/12/2026 | ADR-024: revisão com o RDS zerado, o pipeline de migrações do BDSD e a versão 1.1 da migração |
+| 0.19 | 07/12/2026 | ADR-026 revisada: oferta em `fornecimentos.oferta`, eventos processados em `fornecimentos.processed_events` e peso em `produtos.produto_detalhe` (migrações 008 e 012 do BDSD) |
 | 0.18 | 04/12/2026 | Nova ADR-026 (adaptação às tabelas do `public` do grupo de Banco de Dados), que substitui a ADR-024. Notas nas seções 8 e 9 |
 | 0.4 | 10/11/2026 | ADR-012 passa a RS256 com JWKS, conforme o grupo de Autenticação (issues #2 e #13). Seção 7 atualizada |
 | 0.3 | 26/10/2026 | Ligação com o Contrato de Eventos e com a proposta de DDL testada. Verificação do ADR-006 por teste de concorrência |

@@ -1,25 +1,25 @@
-"""Porta RepositorioFornecimentos sobre o banco do grupo de BD (zzMaverick/BDSD, tabelas do public).
+"""Porta RepositorioFornecimentos sobre o banco do grupo de BD (zzMaverick/BDSD).
 
 Conecta com o usuário svc_fornecimentos (RNF-24) e no máximo 5 conexões (RNF-23).
 `transacao()` prende uma conexão à thread atual: todas as chamadas feitas dentro do
 mesmo `with` usam a mesma transação, confirmada no fim ou desfeita em exceção.
 
-Como o modelo do grupo de BD guarda o fornecimento:
-- public.fornecimento tem preço, quantidade disponível (INT) e ativo; não tem reserva, origem nem datas;
+Onde fica cada dado (migração 008_fornecimentos.sql do BDSD, resposta à BDSD#7):
+- a oferta publicada pelo fornecedor fica em fornecimentos.oferta (preço, quantidade, ativo e criado_em);
+  o fornecimentoId da API e dos eventos é o id dela. public.fornecimento é a oferta dentro de uma
+  negociação e quem grava lá é o Mercado, que liga as duas em fornecimentos.fornecimento_oferta;
 - a unidade vem de public.produto e a origem do endereço principal da empresa (public.endereco);
-- reservar desconta direto do disponível (UPDATE condicional, saldo nunca negativo).
-
-O que ainda depende do grupo de BD (zzMaverick/BDSD#7):
-- negociacao_id é NOT NULL: até aceitar nulo, o cadastro responde 503 CADASTRO_INDISPONIVEL;
-- public.processed_events (servico, event_id): sem ela não há deduplicação de eventos (CT-E04)
-  nem registro das reservas. Quando existir, as reservas ficam nela como "res:<pedido>:<situação>:<quantidade>".
+- reservar desconta direto da quantidade da oferta (UPDATE condicional, saldo nunca negativo);
+- os eventos já processados (CT-E04) e o registro das reservas ficam em fornecimentos.processed_events.
+  As reservas usam a chave "res:<pedido>:<situação>:<quantidade>".
+Se a migração 008 ainda não foi aplicada no banco, as rotas respondem 503 CADASTRO_INDISPONIVEL.
 """
 
 import logging
 import threading
 import uuid
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from psycopg2 import errors
@@ -29,13 +29,12 @@ from app.http_comum import ErroApi
 
 logger = logging.getLogger(__name__)
 
-SERVICO = "fornecimentos-service"
 SITUACOES = {"RESERVADA": "R", "LIBERADA": "L", "BAIXADA": "B", "CANCELADA_SEM_RESERVA": "C"}
 SITUACAO_POR_CODIGO = {codigo: nome for nome, codigo in SITUACOES.items()}
 
 SELECT = ("SELECT f.id::text, f.fornecedor_id::text, f.produto_id::text, p.unidade_medida, f.preco_unitario, "
-          "f.quantidade_disponivel, e.cidade, e.estado "
-          "FROM public.fornecimento f JOIN public.produto p ON p.id = f.produto_id "
+          "f.quantidade, e.cidade, e.estado, f.criado_em "
+          "FROM fornecimentos.oferta f JOIN public.produto p ON p.id = f.produto_id "
           "LEFT JOIN LATERAL (SELECT cidade, estado FROM public.endereco WHERE empresa_id = f.fornecedor_id AND principal "
           "ORDER BY id LIMIT 1) e ON TRUE")
 
@@ -58,7 +57,7 @@ def _fornecimento(linha) -> dict:
         "fornecimento_id": linha[0], "fornecedor_id": linha[1], "produto_id": linha[2], "unidade": linha[3],
         "preco": linha[4], "quantidade_disponivel": linha[5], "quantidade_reservada": 0,
         "origem": _origem(linha[6], linha[7]),
-        "criado_por_usuario_id": None, "criado_em": None, "atualizado_em": None,
+        "criado_por_usuario_id": None, "criado_em": linha[8], "atualizado_em": None,
     }
 
 
@@ -66,7 +65,6 @@ class RepositorioFornecimentosPostgres:
     def __init__(self, dsn: str, max_conexoes: int = 5):
         self._pool = ThreadedConnectionPool(1, max_conexoes, dsn)
         self._local = threading.local()
-        self._tem_processed_events = False
 
     @contextmanager
     def transacao(self):
@@ -97,6 +95,12 @@ class RepositorioFornecimentosPostgres:
             if avulsa:
                 conexao.commit()
             return resultado
+        except (errors.UndefinedTable, errors.InvalidSchemaName) as erro:
+            if avulsa:
+                conexao.rollback()
+            logger.error(f"tabela do BDSD ausente: {erro}")
+            raise ErroApi(503, "CADASTRO_INDISPONIVEL", "O banco ainda não tem o schema fornecimentos "
+                                                        "(migração 008_fornecimentos.sql do BDSD).") from erro
         except BaseException:
             if avulsa:
                 conexao.rollback()
@@ -107,31 +111,15 @@ class RepositorioFornecimentosPostgres:
 
     # ------------------------------------------------ processed_events (CT-E04)
 
-    def _processed_events(self) -> bool:
-        """Confere se o grupo de BD já criou a tabela; depois de achar, não consulta de novo."""
-        if not self._tem_processed_events:
-            self._tem_processed_events = self._executar(
-                "SELECT to_regclass('public.processed_events') IS NOT NULL", buscar="um")[0]
-            if not self._tem_processed_events:
-                logger.warning("public.processed_events não existe: eventos sem deduplicação e reservas sem registro")
-        return self._tem_processed_events
-
     def evento_processado(self, event_id: str) -> bool:
-        if not self._processed_events():
-            return False
-        return self._executar("SELECT 1 FROM public.processed_events WHERE servico = %s AND event_id = %s",
-                              (SERVICO, event_id), "um") is not None
+        return self._executar("SELECT 1 FROM fornecimentos.processed_events WHERE event_id = %s", (event_id,), "um") is not None
 
     def registrar_evento_processado(self, event_id: str) -> None:
-        if self._processed_events():
-            self._executar("INSERT INTO public.processed_events (servico, event_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
-                           (SERVICO, event_id))
+        self._executar("INSERT INTO fornecimentos.processed_events (event_id) VALUES (%s) ON CONFLICT DO NOTHING", (event_id,))
 
     def obter_reserva(self, pedido_id: str, fornecimento_id: str) -> dict | None:
-        if not self._processed_events():
-            return None
-        linha = self._executar("SELECT event_id FROM public.processed_events WHERE servico = %s AND starts_with(event_id, %s)",
-                               (SERVICO, f"res:{pedido_id}:"), "um")
+        linha = self._executar("SELECT event_id FROM fornecimentos.processed_events WHERE starts_with(event_id, %s)",
+                               (f"res:{pedido_id}:",), "um")
         if linha is None:
             return None
         situacao, quantidade = linha[0][len(f"res:{pedido_id}:"):].split(":")
@@ -139,15 +127,12 @@ class RepositorioFornecimentosPostgres:
                 "situacao": SITUACAO_POR_CODIGO[situacao], "criado_em": None, "atualizado_em": None}
 
     def salvar_reserva(self, reserva: dict) -> None:
-        if not self._processed_events():
-            logger.warning(f"reserva do pedido {reserva['pedido_id']} sem registro (falta public.processed_events)")
-            return
         prefixo = f"res:{reserva['pedido_id']}:"
         chave = f"{prefixo}{SITUACOES[reserva['situacao']]}:{int(reserva['quantidade'])}"
         if len(chave) > 64:
             raise ValueError(f"pedidoId longo demais para registrar a reserva: {reserva['pedido_id']}")
-        self._executar("DELETE FROM public.processed_events WHERE servico = %s AND starts_with(event_id, %s)", (SERVICO, prefixo))
-        self._executar("INSERT INTO public.processed_events (servico, event_id) VALUES (%s, %s)", (SERVICO, chave))
+        self._executar("DELETE FROM fornecimentos.processed_events WHERE starts_with(event_id, %s)", (prefixo,))
+        self._executar("INSERT INTO fornecimentos.processed_events (event_id) VALUES (%s)", (chave,))
 
     # ------------------------------------------------ produtos (tabela compartilhada)
 
@@ -178,21 +163,19 @@ class RepositorioFornecimentosPostgres:
     def inserir_fornecimento(self, fornecimento: dict) -> None:
         if _uuid(fornecimento["fornecedor_id"]) is None:
             raise ErroApi(422, "EMPRESA_NAO_CADASTRADA", f"Empresa {fornecimento['fornecedor_id']} não está cadastrada.")
+        criado_em = fornecimento.get("criado_em")
+        if isinstance(criado_em, datetime) and criado_em.tzinfo is None:
+            criado_em = criado_em.replace(tzinfo=timezone.utc)
         try:
             self._executar(
-                "INSERT INTO public.fornecimento (id, negociacao_id, fornecedor_id, produto_id, preco_unitario, quantidade_disponivel) "
-                "VALUES (%s, NULL, %s, %s, %s, %s)",
+                "INSERT INTO fornecimentos.oferta (id, fornecedor_id, produto_id, preco_unitario, quantidade, criado_em) "
+                "VALUES (%s, %s, %s, %s, %s, COALESCE(%s, NOW()))",
                 (fornecimento["fornecimento_id"], fornecimento["fornecedor_id"], fornecimento["produto_id"],
-                 fornecimento["preco"], fornecimento["quantidade_disponivel"]))
-        except errors.NotNullViolation as erro:
-            if erro.diag.column_name == "negociacao_id":
-                raise ErroApi(503, "CADASTRO_INDISPONIVEL", "O banco ainda exige negociacao_id no fornecimento; "
-                                                            "a mudança foi pedida ao grupo de BD (zzMaverick/BDSD#7).")
-            raise
+                 fornecimento["preco"], fornecimento["quantidade_disponivel"], criado_em))
         except errors.ForeignKeyViolation as erro:
-            if erro.diag.constraint_name == "fk_fornecimento_fornecedor":
+            if erro.diag.constraint_name == "oferta_fornecedor_id_fkey":
                 raise ErroApi(422, "EMPRESA_NAO_CADASTRADA", f"Empresa {fornecimento['fornecedor_id']} não está cadastrada.")
-            if erro.diag.constraint_name == "fk_fornecimento_produto":
+            if erro.diag.constraint_name == "oferta_produto_id_fkey":
                 raise ErroApi(422, "PRODUTO_INEXISTENTE", f"Produto {fornecimento['produto_id']} não é conhecido ou foi excluído.")
             raise
 
@@ -206,22 +189,22 @@ class RepositorioFornecimentosPostgres:
     def listar_fornecimentos(self, produto_id: str | None, offset: int, limite: int,
                              incluir_zeradas_de: tuple[str, ...] = ()) -> tuple[list[dict], int]:
         # Oferta com disponível zero ou preço zero só aparece para o próprio fornecedor (RN-18 da ESP-FRN-001)
-        condicoes = ["f.ativo", "((f.quantidade_disponivel > 0 AND f.preco_unitario > 0) OR f.fornecedor_id::text = ANY(%s))"]
+        condicoes = ["f.ativo", "((f.quantidade > 0 AND f.preco_unitario > 0) OR f.fornecedor_id::text = ANY(%s))"]
         parametros: tuple = (list(incluir_zeradas_de),)
         if produto_id is not None:
             condicoes.append("f.produto_id::text = %s")
             parametros += (produto_id,)
         filtro = "WHERE " + " AND ".join(condicoes)
         linhas = self._executar(f"{SELECT} {filtro} ORDER BY f.id LIMIT %s OFFSET %s", parametros + (limite, offset), "todos")
-        total = self._executar(f"SELECT count(*) FROM public.fornecimento f {filtro}", parametros, "um")[0]
+        total = self._executar(f"SELECT count(*) FROM fornecimentos.oferta f {filtro}", parametros, "um")[0]
         return [_fornecimento(linha) for linha in linhas], total
 
     def aplicar_movimento(self, fornecimento_id: str, delta_disponivel: int, atualizado_em: datetime) -> dict | None:
         fid = _uuid(fornecimento_id)
         if fid is None:
             return None
-        linha = self._executar("UPDATE public.fornecimento SET quantidade_disponivel = quantidade_disponivel + %s "
-                               "WHERE id = %s AND ativo AND quantidade_disponivel + %s >= 0 RETURNING id",
+        linha = self._executar("UPDATE fornecimentos.oferta SET quantidade = quantidade + %s "
+                               "WHERE id = %s AND ativo AND quantidade + %s >= 0 RETURNING id",
                                (delta_disponivel, fid, delta_disponivel), "um")
         return self.obter_fornecimento(fid) if linha else None
 
@@ -229,7 +212,7 @@ class RepositorioFornecimentosPostgres:
         fid = _uuid(fornecimento_id)
         if fid is None:
             return None
-        linha = self._executar("UPDATE public.fornecimento SET preco_unitario = %s WHERE id = %s AND ativo RETURNING id",
+        linha = self._executar("UPDATE fornecimentos.oferta SET preco_unitario = %s WHERE id = %s AND ativo RETURNING id",
                                (preco, fid), "um")
         return self.obter_fornecimento(fid) if linha else None
 
@@ -239,8 +222,8 @@ class RepositorioFornecimentosPostgres:
         if fid is None:
             return None
         linha = self._executar(
-            "WITH antes AS (SELECT id AS alvo, quantidade_disponivel AS havia FROM public.fornecimento WHERE id = %s AND ativo "
-            "FOR UPDATE) UPDATE public.fornecimento SET quantidade_disponivel = 0 FROM antes WHERE id = antes.alvo "
+            "WITH antes AS (SELECT id AS alvo, quantidade AS havia FROM fornecimentos.oferta WHERE id = %s AND ativo "
+            "FOR UPDATE) UPDATE fornecimentos.oferta SET quantidade = 0 FROM antes WHERE id = antes.alvo "
             "RETURNING antes.havia", (fid,), "um")
         return (self.obter_fornecimento(fid), linha[0]) if linha else None
 

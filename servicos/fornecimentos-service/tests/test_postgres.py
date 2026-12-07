@@ -1,10 +1,9 @@
 """Testes do adaptador PostgreSQL sobre o banco do grupo de BD (rodam só com PG_ADMIN_DSN e BDSD_DIR definidos).
 
-BDSD_DIR é uma cópia do repositório zzMaverick/BDSD. Cada teste roda em dois bancos:
-- "bdsd": 01_estrutura.sql e 02_carga_perfis.sql, como está hoje no RDS;
-- "bdsd7": o mesmo, com o ajuste pedido ao grupo de BD em zzMaverick/BDSD#7
-  (negociacao_id aceitando nulo e a tabela processed_events).
-As permissões seguem o kit: DML em todas as tabelas do public para svc_fornecimentos.
+BDSD_DIR é uma cópia do repositório zzMaverick/BDSD. Os testes usam dois bancos:
+- "baseline": só 01_estrutura.sql e 02_carga_perfis.sql, para conferir a resposta sem a migração 008;
+- "bdsd": o baseline seguido de todas as migrations/*.sql, na ordem, como o pipeline do BDSD aplica no RDS.
+As permissões do public seguem o kit: DML em todas as tabelas do public para svc_fornecimentos.
 """
 
 import os
@@ -21,11 +20,7 @@ BDSD = os.environ.get("BDSD_DIR")
 
 pytestmark = pytest.mark.skipif(not (ADMIN and BDSD), reason="PG_ADMIN_DSN e BDSD_DIR não definidos")
 
-# Migração proposta ao grupo de BD, a mesma que está em docs/banco/03-migracao-bdsd7.sql
-PEDIDO_BDSD7 = (pathlib.Path(__file__).resolve().parents[3] / "docs" / "banco" / "03-migracao-bdsd7.sql").read_text(encoding="utf-8")
-
-
-def _criar_banco(com_pedido_bdsd7: bool):
+def _criar_banco(com_migracoes: bool):
     nome = "portal_b2b_teste_" + uuid.uuid4().hex[:8]
     admin = psycopg2.connect(ADMIN)
     admin.autocommit = True
@@ -42,8 +37,9 @@ def _criar_banco(com_pedido_bdsd7: bool):
             cursor.execute(pathlib.Path(BDSD, arquivo).read_text(encoding="utf-8"))
         cursor.execute("GRANT USAGE ON SCHEMA public TO svc_fornecimentos; "
                        "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO svc_fornecimentos")
-        if com_pedido_bdsd7:
-            cursor.execute(PEDIDO_BDSD7)
+        if com_migracoes:
+            for arquivo in sorted(pathlib.Path(BDSD, "migrations").glob("*.sql")):
+                cursor.execute(arquivo.read_text(encoding="utf-8"))
     conexao.close()
     return nome, dsn_admin
 
@@ -86,14 +82,14 @@ class Banco:
 
 
 @pytest.fixture(scope="module")
-def bdsd():
+def baseline():
     nome, dsn_admin = _criar_banco(False)
     yield Banco(dsn_admin)
     _apagar_banco(nome)
 
 
 @pytest.fixture(scope="module")
-def bdsd7():
+def bdsd():
     nome, dsn_admin = _criar_banco(True)
     yield Banco(dsn_admin)
     _apagar_banco(nome)
@@ -110,33 +106,40 @@ def _entregar(bus, mensagem):
         handler(mensagem)
 
 
-def test_banco_atual_recusa_cadastro_sem_negociacao(bdsd):
-    """Hoje negociacao_id é NOT NULL: o cadastro responde 503 até o grupo de BD aceitar o pedido da BDSD#7."""
-    repo, bus, cliente = bdsd.cliente()
+def test_banco_sem_a_migracao_008_responde_503(baseline):
+    """Sem o schema fornecimentos (migração 008 do BDSD), o cadastro e o consumo respondem 503."""
+    from app.http_comum import ErroApi
+
+    repo, bus, cliente = baseline.cliente()
     assert repo.disponivel()
-    r = _cadastrar(cliente, bdsd)
+    r = _cadastrar(cliente, baseline)
     assert r.status_code == 503 and r.json()["codigo"] == "CADASTRO_INDISPONIVEL"
     assert bus.publicadas == []
-    # Sem processed_events: não deduplica nem registra reserva, mas não quebra
-    assert repo.evento_processado("evt-1") is False
-    repo.registrar_evento_processado("evt-1")
-    repo.salvar_reserva({"pedido_id": str(uuid.uuid4()), "fornecimento_id": "x", "quantidade": 1, "situacao": "RESERVADA"})
+    with pytest.raises(ErroApi) as erro:
+        repo.evento_processado("evt-1")
+    assert erro.value.status == 503
 
 
-def test_fluxo_completo_com_o_servico(bdsd7):
+def test_fluxo_completo_com_o_servico(bdsd):
     from tests.conftest import auth, pedido_atualizado, pedido_criado
 
-    repo, bus, cliente = bdsd7.cliente()
-    r = _cadastrar(cliente, bdsd7, origem={"cidade": "Ignorada", "uf": "SP"})
+    repo, bus, cliente = bdsd.cliente()
+    r = _cadastrar(cliente, bdsd, origem={"cidade": "Ignorada", "uf": "SP"})
     assert r.status_code == 201
     criado = r.json()
     fid = criado["fornecimento_id"]
     assert (criado["origem"], criado["unidade"], criado["quantidade_disponivel"]) == ({"cidade": "Rio Verde", "uf": "GO"}, "TON", 10)
     lido = cliente.get(f"/api/v1/fornecimentos/{fid}", headers=auth("BUYER")).json()
-    nulos = ("criado_por_usuario_id", "criado_em", "atualizado_em")
+    nulos = ("criado_por_usuario_id", "atualizado_em")
     assert lido == {**criado, **{campo: None for campo in nulos}}
+    # A oferta fica em fornecimentos.oferta; public.fornecimento é do Mercado, por negociação
+    with psycopg2.connect(bdsd.dsn_admin) as conexao, conexao.cursor() as cursor:
+        cursor.execute("SELECT quantidade, criado_em FROM fornecimentos.oferta WHERE id = %s", (fid,))
+        assert cursor.fetchone()[0] == 10
+        cursor.execute("SELECT count(*) FROM public.fornecimento")
+        assert cursor.fetchone()[0] == 0
     assert cliente.get("/api/v1/fornecimentos/nao-e-uuid", headers=auth("BUYER")).status_code == 404
-    lista = cliente.get(f"/api/v1/fornecimentos?produto_id={bdsd7.produto}", headers=auth("BUYER")).json()
+    lista = cliente.get(f"/api/v1/fornecimentos?produto_id={bdsd.produto}", headers=auth("BUYER")).json()
     assert [f["fornecimento_id"] for f in lista["itens"]] == [fid]
 
     # Reserva desconta do disponível; evento repetido e pedido repetido não descontam de novo
@@ -168,7 +171,7 @@ def test_fluxo_completo_com_o_servico(bdsd7):
     assert len(recusa) == 1 and recusa[0]["message"]["payload"]["quantidadeDisponivel"] == 7
 
     # Alteração: preço, reposição e encerramento
-    cabecalho = auth(tenant=bdsd7.empresa)
+    cabecalho = auth(tenant=bdsd.empresa)
     r = cliente.patch(f"/api/v1/fornecimentos/{fid}", json={"preco": 130.0, "repor": 5}, headers=cabecalho)
     assert r.status_code == 200 and (r.json()["preco"], r.json()["quantidade_disponivel"]) == (130.0, 12)
     r = cliente.patch(f"/api/v1/fornecimentos/{fid}", json={"encerrar": True}, headers=cabecalho)
@@ -178,31 +181,31 @@ def test_fluxo_completo_com_o_servico(bdsd7):
     assert cliente.get("/api/v1/fornecimentos", headers=cabecalho).json()["total"] == 1
 
 
-def test_empresa_sem_endereco_ou_nao_cadastrada(bdsd7):
+def test_empresa_sem_endereco_ou_nao_cadastrada(bdsd):
     from tests.conftest import auth
 
-    repo, _, cliente = bdsd7.cliente()
-    for tenant in (bdsd7.empresa_sem_endereco, str(uuid.uuid4()), "EMP-34"):
+    repo, _, cliente = bdsd.cliente()
+    for tenant in (bdsd.empresa_sem_endereco, str(uuid.uuid4()), "EMP-34"):
         r = cliente.post("/api/v1/fornecimentos", headers=auth(tenant=tenant),
-                         json={"produto_id": bdsd7.produto, "preco": 1.0, "quantidade_disponivel": 1})
+                         json={"produto_id": bdsd.produto, "preco": 1.0, "quantidade_disponivel": 1})
         assert r.status_code == 422 and r.json()["codigo"] == "EMPRESA_SEM_ENDERECO"
     from app.http_comum import ErroApi
     with pytest.raises(ErroApi) as erro:
         with repo.transacao():
             repo.inserir_fornecimento({"fornecimento_id": str(uuid.uuid4()), "fornecedor_id": str(uuid.uuid4()),
-                                       "produto_id": bdsd7.produto, "preco": 1, "quantidade_disponivel": 1})
+                                       "produto_id": bdsd.produto, "preco": 1, "quantidade_disponivel": 1})
     assert erro.value.codigo == "EMPRESA_NAO_CADASTRADA"
-    r = cliente.post("/api/v1/fornecimentos", headers=auth(tenant=bdsd7.empresa),
+    r = cliente.post("/api/v1/fornecimentos", headers=auth(tenant=bdsd.empresa),
                      json={"produto_id": str(uuid.uuid4()), "preco": 1.0, "quantidade_disponivel": 1})
     assert r.status_code == 422 and r.json()["codigo"] == "PRODUTO_INEXISTENTE"
 
 
-def test_reservas_concorrentes_nao_deixam_saldo_negativo(bdsd7):
+def test_reservas_concorrentes_nao_deixam_saldo_negativo(bdsd):
     from tests.conftest import pedido_criado
 
-    repo, bus, cliente = bdsd7.cliente()
+    repo, bus, cliente = bdsd.cliente()
     # 5 threads, o tamanho do pool (RNF-23), disputando 3 unidades
-    fid = _cadastrar(cliente, bdsd7, quantidade_disponivel=3).json()["fornecimento_id"]
+    fid = _cadastrar(cliente, bdsd, quantidade_disponivel=3).json()["fornecimento_id"]
     barreira = threading.Barrier(5)
 
     def reservar():

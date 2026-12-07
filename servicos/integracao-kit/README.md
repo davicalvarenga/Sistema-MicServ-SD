@@ -141,7 +141,7 @@ O workflow roda os testes, constrói a imagem e a varre com o Trivy: qualquer vu
 **O que depende da Infraestrutura antes do primeiro deploy:**
 
 1. Cadastrar os Secrets `AWS_ACCESS_KEY_ID` e `AWS_SECRET_ACCESS_KEY` neste repositório. Para isso, o dono do repositório adiciona `Printf-PedroCardoso` como colaborador.
-2. Banco do RDS: os serviços usam as tabelas do `public` (adaptação de 04/12/2026, issue #52). O cadastro de fornecimento ainda depende do grupo de BD aceitar `negociacao_id` nulo e criar `processed_events` ([zzMaverick/BDSD#7](https://github.com/zzMaverick/BDSD/issues/7)); até lá ele responde 503 `CADASTRO_INDISPONIVEL`.
+2. Banco do RDS: os serviços usam as tabelas do `public` e os schemas `fornecimentos` e `produtos` das migrações 008 e 012 do BDSD. Sem a 008 aplicada no RDS, o cadastro de fornecimento responde 503 `CADASTRO_INDISPONIVEL`. O cadastro também precisa da empresa do token em `public.empresa`, com endereço principal.
 3. Criar no Redpanda da AWS os tópicos `reserva_estoque_recusada`, `produto_atualizado`, `produto_excluido` e `fornecimento_atualizado` (K14), com 3 partições.
 
 **Autenticação.** Enquanto o serviço de Autenticação não estiver no ar na AWS, a rota do JWKS não responde, e as rotas autenticadas dos nossos serviços respondem 503 `DEPENDENCIA_INDISPONIVEL`. `/health`, `/health/live` e `/health/ready` não exigem token.

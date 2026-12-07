@@ -38,7 +38,7 @@ export BDSD_DIR=/caminho/para/BDSD
 python -m pytest
 ```
 
-Os testes criam um banco temporário com o `01_estrutura.sql` e o `02_carga_perfis.sql` do BDSD, conectam como `svc_produtos` ou `svc_fornecimentos` e apagam o banco no fim. No fornecimentos-service, cada cenário roda no banco como está e no banco com o ajuste pedido em [zzMaverick/BDSD#7](https://github.com/zzMaverick/BDSD/issues/7). O GitHub roda tudo isso automaticamente (`.github/workflows/testes.yml`).
+Os testes criam um banco temporário com o `01_estrutura.sql`, o `02_carga_perfis.sql` e as `migrations/` do BDSD, conectam como `svc_produtos` ou `svc_fornecimentos` e apagam o banco no fim. Um segundo banco, só com o baseline, confere a resposta sem as migrações. O GitHub roda tudo isso automaticamente (`.github/workflows/testes.yml`).
 
 ## Rodar no ambiente do kit
 
@@ -63,6 +63,6 @@ Os testes criam um banco temporário com o `01_estrutura.sql` e o `02_carga_perf
 
 - Testes de conformidade e de integração com PostgreSQL aprovados.
 - Os serviços rodam dentro do kit de infraestrutura, com duas instâncias de cada um: passo a passo, teste de fumaça e problemas encontrados no kit em [`integracao-kit/`](integracao-kit/README.md).
-- Desde 04/12/2026 os serviços usam as tabelas do `public` do grupo de BD (DR-BD-002), sem schemas próprios. O que mudou está em [`docs/banco/README.md`](../docs/banco/README.md).
+- Desde 04/12/2026 os serviços usam as tabelas do `public` do grupo de BD (DR-BD-002) e, desde 07/12/2026, os schemas `fornecimentos` (oferta) e `produtos` (peso) criados pelas migrações 008 e 012 do BDSD. O que mudou está em [`docs/banco/README.md`](../docs/banco/README.md).
 - Sem tabela de outbox no banco do grupo de BD, os eventos vão direto ao Kafka depois do commit: com o Redpanda fora, a requisição falha depois de gravar.
 - Novas tentativas antes da DLT não foram implementadas. Detalhes nas seções 13 e 14 do [Relatório Técnico](../docs/relatorio-tecnico.md).
