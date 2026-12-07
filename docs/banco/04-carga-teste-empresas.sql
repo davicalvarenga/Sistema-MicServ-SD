@@ -13,7 +13,7 @@
 --    TRANSPORTADORA. TENANT_ADMIN não é perfil de empresa.
 -- 3. public.endereco principal, para quem ainda não tem: latitude e longitude do tenant. O tenant
 --    não guarda cidade nem UF; a cidade e a UF abaixo são DADO DE TESTE (tipo = 'CARGA_TESTE').
---    Podem não bater com as coordenadas; troque nos dois lugares marcados se quiser outra cidade.
+--    Podem não bater com as coordenadas; troque no lugar marcado se quiser outra cidade.
 --    O fornecimentos-service usa esse endereço como origem da oferta e a Logística, para o frete.
 --
 -- Limite: copia só os tenants que existem quando roda. Empresa cadastrada depois no Identity não
