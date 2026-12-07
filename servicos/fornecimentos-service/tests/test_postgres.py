@@ -185,10 +185,14 @@ def test_empresa_sem_endereco_ou_nao_cadastrada(bdsd):
     from tests.conftest import auth
 
     repo, _, cliente = bdsd.cliente()
-    for tenant in (bdsd.empresa_sem_endereco, str(uuid.uuid4()), "EMP-34"):
-        r = cliente.post("/api/v1/fornecimentos", headers=auth(tenant=tenant),
-                         json={"produto_id": bdsd.produto, "preco": 1.0, "quantidade_disponivel": 1})
-        assert r.status_code == 422 and r.json()["codigo"] == "EMPRESA_SEM_ENDERECO"
+    corpo = {"produto_id": bdsd.produto, "preco": 1.0, "quantidade_disponivel": 1}
+    r = cliente.post("/api/v1/fornecimentos", headers=auth(tenant=bdsd.empresa_sem_endereco), json=corpo)
+    assert r.status_code == 422 and r.json()["codigo"] == "EMPRESA_SEM_ENDERECO"
+    # Empresa fora de public.empresa recebe EMPRESA_NAO_CADASTRADA, com ou sem origem no corpo
+    for tenant in (str(uuid.uuid4()), "EMP-34"):
+        for extra in ({}, {"origem": {"cidade": "Jataí", "uf": "GO"}}):
+            r = cliente.post("/api/v1/fornecimentos", headers=auth(tenant=tenant), json={**corpo, **extra})
+            assert r.status_code == 422 and r.json()["codigo"] == "EMPRESA_NAO_CADASTRADA"
     from app.http_comum import ErroApi
     with pytest.raises(ErroApi) as erro:
         with repo.transacao():

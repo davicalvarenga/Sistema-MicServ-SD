@@ -157,11 +157,16 @@ class RepositorioFornecimentosPostgres:
     def origem_da_empresa(self, empresa_id: str) -> dict | None:
         eid = _uuid(empresa_id)
         if eid is None:
-            return None
+            raise ErroApi(422, "EMPRESA_NAO_CADASTRADA", f"Empresa {empresa_id} não está cadastrada.")
         linha = self._executar("SELECT cidade, estado FROM public.endereco WHERE empresa_id = %s AND principal "
                                "ORDER BY (coalesce(btrim(cidade), '') = '' OR coalesce(btrim(estado), '') = ''), id LIMIT 1",
                                (eid,), "um")
-        return _origem(*linha) if linha else None
+        if linha:
+            return _origem(*linha)
+        # Sem endereço: confere se a empresa existe, para não pedir origem a quem nem está em public.empresa
+        if self._executar("SELECT 1 FROM public.empresa WHERE id = %s", (eid,), "um") is None:
+            raise ErroApi(422, "EMPRESA_NAO_CADASTRADA", f"Empresa {empresa_id} não está cadastrada.")
+        return None
 
     def definir_origem_da_empresa(self, empresa_id: str, origem: dict) -> dict:
         """Grava cidade e UF informadas no cadastro da oferta como endereço principal da empresa.
