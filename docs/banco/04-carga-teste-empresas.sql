@@ -23,6 +23,7 @@
 -- Pode rodar mais de uma vez: não altera nem duplica o que já existe.
 -- Precisa das migrações 001 a 004 (schema usuarios). Roda com o usuário administrador do RDS.
 -- Testado em PostgreSQL 17.6 sobre o BDSD 6532bbb (baseline e migrations 001 a 012).
+-- Situação em 07/12/2026: não aplicada. O grupo de BD só sobe com o acordo do Identity, dono do dado.
 
 BEGIN;
 

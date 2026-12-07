@@ -200,6 +200,26 @@ def test_empresa_sem_endereco_ou_nao_cadastrada(bdsd):
     assert r.status_code == 422 and r.json()["codigo"] == "PRODUTO_INEXISTENTE"
 
 
+def test_dois_enderecos_principais_vale_o_que_tem_cidade_e_uf(bdsd):
+    from tests.conftest import auth
+
+    empresa = str(uuid.uuid4())
+    with psycopg2.connect(bdsd.dsn_admin) as conexao, conexao.cursor() as cursor:
+        cursor.execute("INSERT INTO public.empresa (id, razao_social, cnpj, email, senha_hash) "
+                       "VALUES (%s, 'Empresa 33', '33333333000103', '33@teste.com', 'x')", (empresa,))
+        # o de menor id só tem coordenadas, como uma carga feita a partir do tenant
+        cursor.execute("INSERT INTO public.endereco (id, empresa_id, latitude, longitude, principal) "
+                       "VALUES ('00000000-0000-0000-0000-000000000001', %s, -17.79, -50.92, TRUE)", (empresa,))
+        cursor.execute("INSERT INTO public.endereco (id, empresa_id, cidade, estado, principal) "
+                       "VALUES ('ffffffff-ffff-ffff-ffff-ffffffffffff', %s, 'Jataí', 'GO', TRUE)", (empresa,))
+    repo, _, cliente = bdsd.cliente()
+    assert repo.origem_da_empresa(empresa) == {"cidade": "Jataí", "uf": "GO"}
+    r = cliente.post("/api/v1/fornecimentos", headers=auth(tenant=empresa),
+                     json={"produto_id": bdsd.produto, "preco": 1.0, "quantidade_disponivel": 1})
+    assert r.status_code == 201
+    assert repo.obter_fornecimento(r.json()["fornecimento_id"])["origem"] == {"cidade": "Jataí", "uf": "GO"}
+
+
 def test_reservas_concorrentes_nao_deixam_saldo_negativo(bdsd):
     from tests.conftest import pedido_criado
 

@@ -21,13 +21,13 @@ O grupo de Banco de Dados decidiu manter o modelo único do `public` ([zzMaveric
 
 Sem a migração 008 no banco, as rotas do fornecimentos-service que usam o banco respondem 503 `CADASTRO_INDISPONIVEL`. Sem a 012, o produtos-service grava o produto e devolve o peso `null`.
 
-**Sugestão ao grupo de BD:** [`03-sugestao-leitura-ofertas.sql`](03-sugestao-leitura-ofertas.sql) dá ao `svc_produtos` leitura de `fornecimentos.oferta`. Sem ela, a exclusão de produto com oferta continua barrada (a chave estrangeira impede e a API responde 409), mas a alteração passa e `com_movimentacao` volta `false`. Testada duas vezes seguidas sobre o BDSD `6532bbb`.
+**Leitura das ofertas pelo `svc_produtos`:** a sugestão [`03-sugestao-leitura-ofertas.sql`](03-sugestao-leitura-ofertas.sql) foi aplicada pelo grupo de BD como `migrations/013_leitura_ofertas_produtos.sql` (BDSD `0c58e32`, issue #63). Com ela, alterar ou excluir produto com oferta responde 409 e `com_movimentacao` volta `true`. O produtos-service confere essa permissão ao iniciar, então precisa ser reiniciado depois de a 013 ser aplicada. O arquivo 03 fica só como registro.
 
-**Dependência do serviço de Autenticação:** `fornecimentos.oferta.fornecedor_id` aponta para `public.empresa`, e hoje nenhum serviço grava nessa tabela (o Identity grava em `usuarios.tenant`). A empresa do token (`tenant_id`) precisa existir lá, com endereço principal em `public.endereco`.
+**Dependência do serviço de Autenticação:** `fornecimentos.oferta.fornecedor_id` aponta para `public.empresa`, e hoje nenhum serviço grava nessa tabela (o Identity grava em `usuarios.tenant`). A empresa do token (`tenant_id`) precisa existir lá, com endereço principal em `public.endereco`. Se a empresa tiver mais de um endereço principal, vale o que tem cidade e UF. Quem vai gravar a empresa está em discussão com o Identity (Matheus-Allvz/Identity-Service#40).
 
-**Carga de teste:** [`04-carga-teste-empresas.sql`](04-carga-teste-empresas.sql) copia as empresas de `usuarios.tenant` para `public.empresa` com o mesmo id, junto com os perfis (`empresa_perfil`) e um endereço principal de teste. Destrava os testes na AWS até a solução definitiva. Testada em 07/12/2026 sobre o BDSD `6532bbb`: rodou duas vezes sem duplicar, e o fornecimentos-service cadastrou uma oferta com o token de um tenant copiado.
+**Carga de teste:** [`04-carga-teste-empresas.sql`](04-carga-teste-empresas.sql) copia as empresas de `usuarios.tenant` para `public.empresa` com o mesmo id, junto com os perfis (`empresa_perfil`) e um endereço principal de teste. Testada em 07/12/2026 sobre o BDSD `6532bbb`: rodou duas vezes sem duplicar, e o fornecimentos-service cadastrou uma oferta com o token de um tenant copiado. **Não foi aplicada:** o grupo de BD só sobe essa carga com o acordo do Identity, dono do dado (issue #63 do BDSD).
 
-**Testes:** os testes de banco aplicam o `01_estrutura.sql`, o `02_carga_perfis.sql` e as `migrations/` 001 a 012 do BDSD (commit `6532bbb`) num PostgreSQL 17.6, na ordem do pipeline deles. Um banco só com o baseline confere a resposta sem as migrações.
+**Testes:** os testes de banco aplicam o `01_estrutura.sql`, o `02_carga_perfis.sql` e as `migrations/` 001 a 013 do BDSD (commit `0c58e32`) num PostgreSQL 17.6, na ordem do pipeline deles. Um banco só com o baseline confere a resposta sem as migrações.
 
 ---
 
