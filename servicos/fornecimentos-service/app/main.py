@@ -42,6 +42,9 @@ STATUS_VENDA_CONCLUIDA = "VENDA_CONCLUIDA"
 MAXIMO = Decimal("9999999999.99")
 MAXIMO_QUANTIDADE = 2147483647  # quantidade_disponivel é INT em public.fornecimento
 ZERO = Decimal("0")
+UFS = ("AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI",
+       "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO")
+MAXIMO_CIDADE = 100  # cidade é VARCHAR(100) em public.endereco
 
 
 class EventBus(Protocol):
@@ -57,6 +60,7 @@ class RepositorioFornecimentos(Protocol):
     def salvar_produto_referencia(self, produto: dict) -> None: ...
     def obter_produto_referencia(self, produto_id: str) -> dict | None: ...
     def origem_da_empresa(self, empresa_id: str) -> dict | None: ...
+    def definir_origem_da_empresa(self, empresa_id: str, origem: dict) -> dict: ...
     def inserir_fornecimento(self, fornecimento: dict) -> None: ...
     def obter_fornecimento(self, fornecimento_id: str) -> dict | None: ...
     def listar_fornecimentos(self, produto_id: str | None, offset: int, limite: int,
@@ -106,6 +110,18 @@ def inteiro_valido(valor: Any, minimo_exclusivo: bool = True, maximo: int | None
 
 def numero_json(valor: Decimal | None) -> float | None:
     return None if valor is None else float(valor)
+
+
+def origem_valida(valor: Any) -> dict | None:
+    """Origem informada no cadastro (RN-02): objeto com cidade (1 a 100 caracteres) e uf (sigla da lista UFS)."""
+    if not isinstance(valor, dict):
+        return None
+    cidade, uf = valor.get("cidade"), valor.get("uf")
+    if not isinstance(cidade, str) or not 1 <= len(cidade.strip()) <= MAXIMO_CIDADE:
+        return None
+    if not isinstance(uf, str) or uf.strip() not in UFS:
+        return None
+    return {"cidade": cidade.strip(), "uf": uf.strip()}
 
 
 def copiar_origem(origem: dict | None) -> dict | None:
@@ -162,10 +178,18 @@ def create_app(event_bus: EventBus, clock: Clock, repositorio: RepositorioFornec
         produto = repositorio.obter_produto_referencia(produto_id)
         if produto is None or not produto["ativo"]:
             raise ErroApi(422, "PRODUTO_INEXISTENTE", f"Produto {produto_id} não é conhecido ou foi excluído.")
-        # A origem é o endereço principal da empresa no banco do grupo de BD; o campo origem do corpo é ignorado
+        # A origem é o endereço principal da empresa no banco do grupo de BD. O campo origem do corpo só é usado
+        # (e validado) quando a empresa ainda não tem endereço com cidade e UF: vira o endereço principal dela.
         origem = repositorio.origem_da_empresa(claims["tenant_id"])
+        origem_informada = None
         if origem is None:
-            raise ErroApi(422, "EMPRESA_SEM_ENDERECO", "A empresa não tem endereço principal com cidade e UF cadastrado.")
+            if corpo.get("origem") is None:
+                raise ErroApi(422, "EMPRESA_SEM_ENDERECO", "A empresa não tem endereço principal com cidade e UF cadastrado. "
+                                                           "Informe origem com cidade e uf.")
+            origem_informada = origem_valida(corpo["origem"])
+            if origem_informada is None:
+                raise ErroApi(422, "DADOS_INVALIDOS", "origem deve ser objeto com cidade (1 a 100 caracteres) e uf "
+                                                      "(sigla de unidade da federação em maiúsculas).")
         agora = agora_utc(clock)
         momento = instante(agora)
         fornecimento = {
@@ -183,6 +207,9 @@ def create_app(event_bus: EventBus, clock: Clock, repositorio: RepositorioFornec
         }
         try:
             with repositorio.transacao():
+                if origem_informada is not None:
+                    origem = repositorio.definir_origem_da_empresa(claims["tenant_id"], origem_informada)
+                    fornecimento["origem"] = origem
                 repositorio.inserir_fornecimento(dict(fornecimento))
         except ErroApi:
             raise
