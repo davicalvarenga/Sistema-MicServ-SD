@@ -3,7 +3,7 @@
 **Grupo:** Fornecimento e Produtos
 **Sistema:** Portal B2B Distribuído (disciplina de Sistemas Distribuídos)
 **Integrantes:** Daniel Carvalho Coutinho, Davi Coelho de Alvarenga, Gabriel Vicentte dos Santos Ferreira, Rafael de Castro Noleto
-**Versão:** 0.21 (esboço)
+**Versão:** 0.22 (esboço)
 **Data:** 04/12/2026
 
 > **Mudança de 04/12/2026:** os dois serviços passaram a usar as tabelas do schema `public` do grupo de Banco de Dados (repositório `zzMaverick/BDSD`). Onde este relatório fala dos schemas `produtos` e `fornecimentos`, das tabelas `reserva`, `produto_referencia` e `outbox` ou de quantidades decimais, vale a ADR-026, que descreve o modelo atual e o que mudou.
@@ -363,6 +363,16 @@ Cada serviço tem o próprio `Dockerfile` (contexto de build na pasta do serviç
 
 Os critérios de aceitação CA-01 a CA-19 do Documento de Requisitos são a base dos testes do grupo. O Grupo de Teste roda, de forma independente, testes de contrato, carga (k6) e caos, com as metas do RNF-25. Dois testes previstos pelo Grupo de Teste cobrem diretamente o nosso serviço: comprador tentando criar fornecimento deve receber 403, e evento repetido deve ser ignorado.
 
+**Situação em 07/12/2026, com o banco do grupo de BD (ADR-026):**
+
+| Tipo | Onde | Resultado |
+|---|---|---|
+| Suítes completas sobre o BDSD `ecb46be` (baseline e migrations 001 a 016), PostgreSQL 17.6 | `servicos/*/tests/`, no CI a cada push | Produtos: 77 aprovados. Fornecimentos: 128 aprovados, inclusive 4 cadastros simultâneos criando um endereço só |
+| Ponta a ponta: duas instâncias de cada serviço, PostgreSQL 17.6 com o BDSD, Redpanda v24.1.8 e token RS256 por JWKS | `servicos/integracao-kit/teste_fumaca.py` | 26 de 26 verificações, em duas rodadas seguidas |
+| AWS, sem login (o Identity da AWS ainda não tinha usuários) | Manual, pelo balanceador | `/health` 200; rotas sem token 401 `TOKEN_AUSENTE`; token assinado por outra chave 401 `TOKEN_INVALIDO` |
+
+As linhas abaixo são o registro de 11/11/2026, com os schemas próprios e o outbox, que deixaram de existir em 04/12/2026.
+
 | Tipo | Onde | Resultado em 11/11/2026 |
 |---|---|---|
 | Conformidade (um teste por critério de aceitação, com dublês das portas) | `tests/test_conformidade.py` | Produtos: CA-01 a CA-28, 41 casos aprovados. Fornecimentos: CA-01 a CA-47, 72 casos aprovados |
@@ -372,7 +382,7 @@ Os critérios de aceitação CA-01 a CA-19 do Documento de Requisitos são a bas
 | Integração no kit com Docker (duas instâncias de cada serviço, PostgreSQL e Redpanda do kit) | `servicos/integracao-kit/teste_fumaca.py`, manual Em 11/11/2026, 13 de 13 verificações; em 12/11/2026, 14 de 14 (inclui o 403 do token sem empresa) em três de quatro rodadas, com uma falha intermitente não reproduzida na chegada do `produto_cadastrado` ao Fornecimentos logo após a subida. Verificações: prontidão, token HS256 recusado, cadastro numa instância e consulta na outra, `produto_cadastrado` chegando ao Fornecimentos pelo Redpanda, reserva e liberação por `pedido_criado` e `pedido_atualizado` e eventos lidos no Redpanda |
 | Queda do Redpanda | Manual, passo 7 do README de `integracao-kit` | Cadastro 201 e prontidão 503 com o Redpanda fora; evento pendente no outbox, publicado de 6 a 25 segundos depois da volta; consumidor reconectado sozinho |
 
-A verificação automática no GitHub (`.github/workflows/testes.yml`) roda as duas suítes, com PostgreSQL 16 de serviço, a cada mudança em `servicos/` ou `docs/banco/`. Para rodar localmente: `pip install -r requirements-dev.txt` e `python -m pytest` na pasta do serviço; os testes de integração exigem `PG_ADMIN_DSN` e `KIT_INIT_SQL`.
+A verificação automática no GitHub (`.github/workflows/testes.yml`) roda as duas suítes, com PostgreSQL 17.6 de serviço e o SQL do BDSD fixado no commit `ecb46be`, a cada mudança em `servicos/` ou `docs/banco/`. Para rodar localmente: `pip install -r requirements-dev.txt` e `python -m pytest` na pasta do serviço; os testes de integração exigem `PG_ADMIN_DSN` e `BDSD_DIR` (cópia do `zzMaverick/BDSD`).
 
 | Critério | Teste que o cobre | Resultado |
 |---|---|---|
@@ -758,6 +768,7 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
 | 0.15 | 30/11/2026 | Novos ADR-024 (convivência validada com o DR-BD-002 do grupo de Banco de Dados e risco operacional no RDS) e ADR-025 (observabilidade AWS: logs JSON por requisição, `/metrics` Prometheus com histograma por rota e OpenTelemetry/X-Ray com `traceparent` no Kafka e outbox). Seções 3.3, 10, 13 e 15 atualizadas |
 | 0.16 | 01/12/2026 | ADR-024 revisada com a decisão do professor sobre o banco da AWS e a migração `02-migracao-produtos-fornecimentos.sql` |
 | 0.17 | 01/12/2026 | ADR-024: revisão com o RDS zerado, o pipeline de migrações do BDSD e a versão 1.1 da migração |
+| 0.22 | 08/12/2026 | Seção 11 com os resultados de 07/12/2026 sobre o banco do grupo de BD |
 | 0.21 | 07/12/2026 | ADR-026: `origem` opcional no cadastro da oferta, gravada como endereço principal da empresa quando ela não tem cidade e UF |
 | 0.20 | 07/12/2026 | ADR-026: migração 013 do BDSD aplicada (leitura das ofertas pelo `svc_produtos`), CI no BDSD `0c58e32` e escolha do endereço principal com cidade e UF |
 | 0.19 | 07/12/2026 | ADR-026 revisada: oferta em `fornecimentos.oferta`, eventos processados em `fornecimentos.processed_events` e peso em `produtos.produto_detalhe` (migrações 008 e 012 do BDSD) |
