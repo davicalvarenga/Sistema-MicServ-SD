@@ -154,6 +154,24 @@ class RepositorioFornecimentosPostgres:
 
     # ------------------------------------------------ fornecimentos
 
+    def salvar_empresa(self, empresa: dict) -> None:
+        eid = _uuid(empresa.get("empresa_id"))
+        if eid is None:
+            return
+        self._executar(
+            "INSERT INTO public.empresa (id, razao_social, cnpj, email, senha_hash, status) "
+            "VALUES (%s, %s, %s, %s, '!IDENTITY_MANAGED!', %s) ON CONFLICT DO NOTHING",
+            (eid, empresa["razao_social"][:150], empresa["cnpj"], f"{eid}@identity.invalid", empresa.get("status", "ATIVA")),
+        )
+        perfis = list(empresa.get("perfis") or ())
+        if perfis:
+            self._executar(
+                "INSERT INTO public.empresa_perfil (empresa_id, perfil_id, ativo) "
+                "SELECT e.id, p.id, TRUE FROM public.empresa e JOIN public.perfil p ON p.nome = ANY(%s) "
+                "WHERE e.id = %s ON CONFLICT (empresa_id, perfil_id) DO NOTHING",
+                (perfis, eid),
+            )
+
     def origem_da_empresa(self, empresa_id: str) -> dict | None:
         eid = _uuid(empresa_id)
         if eid is None:

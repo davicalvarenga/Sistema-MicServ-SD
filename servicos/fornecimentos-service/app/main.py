@@ -45,6 +45,7 @@ ZERO = Decimal("0")
 UFS = ("AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI",
        "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO")
 MAXIMO_CIDADE = 100  # cidade é VARCHAR(100) em public.endereco
+PERFIS_ESCOPO = {"BUYER": "COMPRADOR", "SUPPLIER": "FORNECEDOR", "CARRIER": "TRANSPORTADORA"}
 
 
 class EventBus(Protocol):
@@ -59,6 +60,7 @@ class RepositorioFornecimentos(Protocol):
     def registrar_evento_processado(self, event_id: str) -> None: ...
     def salvar_produto_referencia(self, produto: dict) -> None: ...
     def obter_produto_referencia(self, produto_id: str) -> dict | None: ...
+    def salvar_empresa(self, empresa: dict) -> None: ...
     def origem_da_empresa(self, empresa_id: str) -> dict | None: ...
     def definir_origem_da_empresa(self, empresa_id: str, origem: dict) -> dict: ...
     def inserir_fornecimento(self, fornecimento: dict) -> None: ...
@@ -382,6 +384,37 @@ def create_app(event_bus: EventBus, clock: Clock, repositorio: RepositorioFornec
 
         return handler
 
+    # empresa_cadastrada (EV-06, BDSD#27)
+
+    def validar_empresa_cadastrada(payload: dict, mensagem: dict) -> None:
+        empresa_id = payload.get("tenantId") or payload.get("empresaId")
+        razao = payload.get("legalName") or payload.get("razaoSocial")
+        cnpj = payload.get("cnpj")
+        if not (preenchido(empresa_id) and preenchido(razao) and preenchido(cnpj)):
+            raise MensagemInvalida("payload de empresa_cadastrada sem tenantId, legalName ou cnpj.")
+        try:
+            uuid.UUID(str(empresa_id).strip())
+        except ValueError as erro:
+            raise MensagemInvalida("tenantId não é UUID válido.") from erro
+        if len("".join(c for c in str(cnpj) if c.isdigit())) != 14:
+            raise MensagemInvalida("cnpj deve ter 14 dígitos.")
+
+    def processar_empresa_cadastrada(mensagem: dict, payload: dict, correlacao: str):
+        empresa_id = str(uuid.UUID(str(payload.get("tenantId") or payload.get("empresaId")).strip()))
+        razao = str(payload.get("legalName") or payload.get("razaoSocial")).strip()[:150]
+        cnpj = "".join(c for c in str(payload["cnpj"]) if c.isdigit())
+        situacao = "SUSPENSA" if str(payload.get("status", "")).strip().upper() == "SUSPENDED" else "ATIVA"
+        escopos = payload.get("scopes") if isinstance(payload.get("scopes"), list) else []
+        perfis = [PERFIS_ESCOPO[str(s).strip()] for s in escopos if str(s).strip() in PERFIS_ESCOPO]
+        repositorio.salvar_empresa({
+            "empresa_id": empresa_id,
+            "razao_social": razao,
+            "cnpj": cnpj,
+            "status": situacao,
+            "perfis": perfis,
+        })
+        return []
+
     # produto_cadastrado (RF-05, RN-07)
 
     def validar_produto(payload: dict, mensagem: dict) -> None:
@@ -514,6 +547,7 @@ def create_app(event_bus: EventBus, clock: Clock, repositorio: RepositorioFornec
         repositorio.salvar_reserva({**reserva, "situacao": nova_situacao, "atualizado_em": instante(momento)})
         return [estoque_atualizado(atualizado, operacao, quantidade, pedido_id)]
 
+    event_bus.subscribe("empresa_cadastrada", ao_receber(processar_empresa_cadastrada, validar_empresa_cadastrada))
     event_bus.subscribe("produto_cadastrado", ao_receber(processar_produto, validar_produto))
     event_bus.subscribe("produto_atualizado", ao_receber(processar_produto_atualizado, validar_produto))
     event_bus.subscribe("produto_excluido", ao_receber(processar_produto_excluido, validar_produto_excluido))

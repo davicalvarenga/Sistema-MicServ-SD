@@ -322,3 +322,52 @@ def test_reservas_concorrentes_nao_deixam_saldo_negativo(bdsd):
     assert repo.obter_fornecimento(fid)["quantidade_disponivel"] == 0
     assert len([p for p in bus.publicadas if p["topic"] == "estoque_atualizado"]) == 3
     assert len([p for p in bus.publicadas if p["topic"] == "reserva_estoque_recusada"]) == 2
+
+
+def test_consumo_empresa_cadastrada_habilita_oferta(bdsd):
+    from tests.conftest import auth, evento
+
+    _, bus, cliente = bdsd.cliente()
+    empresa = str(uuid.uuid4())
+    corpo = {"produto_id": bdsd.produto, "preco": 10.0, "quantidade_disponivel": 5, "origem": {"cidade": "Goiânia", "uf": "GO"}}
+    r = cliente.post("/api/v1/fornecimentos", headers=auth(tenant=empresa), json=corpo)
+    assert r.status_code == 422 and r.json()["codigo"] == "EMPRESA_NAO_CADASTRADA"
+
+    msg = evento(
+        "empresa_cadastrada",
+        {
+            "tenantId": empresa,
+            "groupId": str(uuid.uuid4()),
+            "cnpj": "59082491000100",
+            "legalName": "Matriz B2B Integracao",
+            "branchType": "HQ",
+            "geoLat": -15.79,
+            "geoLng": -47.88,
+            "status": "ACTIVE",
+            "scopes": ["BUYER", "SUPPLIER", "TENANT_ADMIN"],
+            "createdAt": "2026-12-07T23:48:23.0210000+00:00",
+        },
+        event_id=str(uuid.uuid4()),
+        aggregate=empresa,
+        timestamp="2026-12-07T23:48:23.0210000+00:00",
+    )
+    _entregar(bus, msg)
+    _entregar(bus, msg)  # idempotência pelo mesmo eventId
+    _entregar(bus, {**msg, "eventId": str(uuid.uuid4())})  # idempotência por ON CONFLICT DO NOTHING
+
+    r = cliente.post("/api/v1/fornecimentos", headers=auth(tenant=empresa), json=corpo)
+    assert r.status_code == 201 and r.json()["fornecedor_id"] == empresa
+
+    with psycopg2.connect(bdsd.dsn_admin) as conexao, conexao.cursor() as cursor:
+        cursor.execute("SELECT razao_social, cnpj, status FROM public.empresa WHERE id = %s", (empresa,))
+        assert cursor.fetchone() == ("Matriz B2B Integracao", "59082491000100", "ATIVA")
+        cursor.execute(
+            "SELECT p.nome FROM public.empresa_perfil ep JOIN public.perfil p ON p.id = ep.perfil_id "
+            "WHERE ep.empresa_id = %s ORDER BY p.nome",
+            (empresa,),
+        )
+        assert [linha[0] for linha in cursor.fetchall()] == ["COMPRADOR", "FORNECEDOR"]
+
+    invalida = evento("empresa_cadastrada", {"tenantId": str(uuid.uuid4()), "legalName": "X", "cnpj": "123"}, event_id=str(uuid.uuid4()))
+    _entregar(bus, invalida)
+    assert any(p["topic"] == "fornecimentos.dlt" and p["message"]["payload"]["originalEvent"]["eventId"] == invalida["eventId"] for p in bus.publicadas)

@@ -67,7 +67,7 @@ class FakeRepoFornecimentos:
     """Repositório em memória com transação real (desfaz em exceção) e movimento atômico."""
 
     def __init__(self):
-        self.estado = {"produtos": {}, "fornecimentos": {}, "reservas": {}, "eventos": set()}
+        self.estado = {"produtos": {}, "fornecimentos": {}, "reservas": {}, "eventos": set(), "empresas": {}}
         self.trava = threading.RLock()
         self.falhar_insercao = False
         self.falhar_movimento = False
@@ -97,6 +97,13 @@ class FakeRepoFornecimentos:
 
     def obter_produto_referencia(self, produto_id):
         return copy.deepcopy(self.estado["produtos"].get(produto_id))
+
+    def salvar_empresa(self, empresa):
+        eid = empresa["empresa_id"]
+        if eid not in self.estado["empresas"]:
+            self.estado["empresas"][eid] = copy.deepcopy(empresa)
+            if eid not in self.origens:
+                self.sem_endereco.add(eid)
 
     def origem_da_empresa(self, empresa_id):
         if empresa_id in self.sem_endereco:
