@@ -1,7 +1,7 @@
 # Contrato de Eventos
 
 **Grupo:** Fornecimento e Produtos (`produtos-service` e `fornecimentos-service`)
-**Versão:** 2.9 (proposta para revisão dos grupos que integram com a gente)
+**Versão:** 2.10 (proposta para revisão dos grupos que integram com a gente)
 **Data:** 06/12/2026 (versão 1.0: 26/10/2026)
 
 Este documento define o conteúdo dos eventos que o grupo publica e o que o grupo precisa receber dos eventos que consome. Ele complementa o catálogo do kit de infraestrutura (`CONTRACTS.md`, commit `630515c`), que define tópicos, chaves e envelope, mas não o `payload`.
@@ -250,7 +250,7 @@ Pontos a confirmar com o grupo de Autenticação (issue #28):
 - **Campos repetidos:** os mesmos dados aparecem em três lugares e com dois formatos de nome. Recomendamos ler só o `payload` em `camelCase`, que é o padrão do kit e dos nossos eventos.
 - **Formato da data:** `timestamp` e `createdAt` saem no formato padrão do .NET, por exemplo `2026-11-18T12:00:00.0000000+00:00`, e não no formato terminado em `Z` dos demais eventos do kit (por exemplo `2026-11-18T12:00:00Z`). Um consumidor que compare o texto ou use um parser estrito pode recusar a mensagem.
 
-O `fornecimentos-service` não consome este evento na versão 1.1 da ESP-FRN-001, porque o escopo ativo já vem no token (`active_scope`). O campo `empresaId` dos nossos eventos recebe o valor do claim `tenant_id`.
+Desde 08/12/2026 (ESP-FRN-001 2.11), o `fornecimentos-service` consome este evento e grava a empresa em `public.empresa`, porque o Identity deixou de gravar nessa tabela (Identity-Service#40, BDSD#27). Lê do `payload` `tenantId` (ou `empresaId`), `legalName` (ou `razaoSocial`), `cnpj` (14 dígitos), `status` (`SUSPENDED` vira `SUSPENSA`; o resto, `ATIVA`) e `scopes` (`BUYER`, `SUPPLIER` e `CARRIER` viram os perfis `COMPRADOR`, `FORNECEDOR` e `TRANSPORTADORA`). Se a empresa já existe, nada muda. Sem `tenantId`, `legalName` ou `cnpj` válidos, a mensagem vai para `fornecimentos.dlt`. O campo `empresaId` dos nossos eventos continua recebendo o valor do claim `tenant_id`.
 
 ---
 
@@ -297,4 +297,5 @@ Depois de 3 tentativas com espera de 1, 2 e 4 segundos, a mensagem vai para `pro
 | 2.6 | 26/11/2026 | Instantes dos eventos com milissegundos (seção 1). No teste no kit com o `mercado-service`, a liberação de uma reserva, a reposição e a mudança de preço publicadas no mesmo segundo chegaram com o mesmo instante, e o Mercado, que só aplica instante maior que o último, ficou com o estoque antigo (100 em vez de 120). Corrigido nos dois serviços (ESP-PRD-001 2.4, ESP-FRN-001 2.3). Nenhum schema muda |
 | 2.7 | 29/11/2026 | Resposta do grupo de Compra e Demanda: contrato v2.6 aprovado; `demanda-service` consome `produto_excluido` e, opcionalmente, `produto_atualizado`, e não consome `estoque_atualizado` (seções 2.2, 2.4 e 5). Nenhum schema muda |
 | 2.8 | 04/12/2026 | Adaptação ao banco do grupo de BD (issue #52). Quantidades passam a ser inteiras: `quantidadeDisponivel`, `quantidadeMovimentada`, `quantidadeReservada` e `quantidadeSolicitada` saem sem casas decimais, e o `pedido_criado` com `quantidade` fracionada vai para a DLT. `quantidadeReservada` é sempre 0 (a reserva desconta do disponível). A `origem` vem do endereço principal da empresa. Os schemas continuam válidos (inteiro é `number`). **Afeta Mercado e Pedidos** |
+| 2.10 | 09/12/2026 | `fornecimentos-service` passa a consumir `empresa_cadastrada` (seção 3.4) e a gravar a empresa em `public.empresa`. Nenhum schema muda |
 | 2.9 | 06/12/2026 | Exemplos com IDs em UUID, como os serviços geram, e `quantidadeReservada` 0 no `estoque_atualizado`. Os schemas do Mercado passaram a exigir UUID e quantidade inteira; os nossos exemplos agora passam neles. Nenhum schema nosso muda |

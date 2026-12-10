@@ -9,6 +9,7 @@
 > - **Versão 2.7 (07/12/2026):** a oferta fica em `fornecimentos.oferta` e os eventos processados em `fornecimentos.processed_events` (migração 008 do BDSD, resposta à BDSD#7). Sem essa migração no banco, as rotas que usam o banco respondem 503 `CADASTRO_INDISPONIVEL`.
 > - **Versão 2.8 (07/12/2026):** se a empresa tiver mais de um endereço principal, a origem vem do que tem cidade e UF.
 > - **Versão 2.9 (07/12/2026):** `origem` volta a ser opcional no corpo da API-04, no formato do glossário com `cidade` de até 100 caracteres (`public.endereco.cidade` é VARCHAR(100)). Só é lida quando a empresa não tem endereço principal com cidade e UF: nesse caso vira o endereço principal dela em `public.endereco` (completa o principal que só tem coordenadas, ou cria um com tipo `ORIGEM`), na mesma transação da oferta, e as ofertas seguintes não precisam informá-la. Origem inválida nesse caso: 422 `DADOS_INVALIDOS`. Sem endereço e sem `origem`: 422 `EMPRESA_SEM_ENDERECO`. Com endereço, o campo continua ignorado, em qualquer formato.
+> - **Versão 2.11 (09/12/2026):** o serviço consome `empresa_cadastrada` do Identity e grava a empresa em `public.empresa` e os perfis em `public.empresa_perfil` (seção 3.2 e contrato de eventos 3.4). Motivo: o Identity deixou de gravar nessas tabelas (Identity-Service#40, BDSD#27), e sem a empresa a oferta recebe 422 `EMPRESA_NAO_CADASTRADA`.
 > - **Versão 2.10 (07/12/2026):** correção. A empresa que não está em `public.empresa` recebe 422 `EMPRESA_NAO_CADASTRADA` também quando não manda `origem`; antes recebia `EMPRESA_SEM_ENDERECO`, que pedia a origem.
 
 ## 0. Metadados
@@ -16,7 +17,7 @@
 | Campo | Valor |
 |---|---|
 | Identificador | ESP-FRN-001 |
-| Versão | 2.10 |
+| Versão | 2.11 |
 | Status | Rascunho |
 | Serviço / Bounded context | Microsserviço 3, Fornecimentos (`fornecimentos-service`, Portal B2B Distribuído) |
 | Autores (PO / Dev / QA) | Grupo de Fornecimento e Produtos: Daniel Carvalho Coutinho, Davi Coelho de Alvarenga, Gabriel Vicentte dos Santos Ferreira, Rafael de Castro Noleto. QA: Grupo de Teste |
@@ -64,7 +65,7 @@ Front-end ─► Gateway ─REST────────────────
 ### 3.2 Fora do escopo (não implementar)
 - Endpoint REST de reserva, liberação ou baixa. Essas operações acontecem só pelos eventos de pedido (ADR-022 do Relatório Técnico); o fornecedor só repõe ou encerra (API-07).
 - Cancelar ou apagar a oferta: o histórico precisa ser mantido (o professor, F16 do Documento de Requisitos). O fornecedor encerra a oferta zerando o disponível.
-- Consumo de `empresa_cadastrada`: o conteúdo foi definido pelo grupo de Autenticação (issue #2), mas não é necessário nesta versão, porque o escopo ativo da empresa já vem no token.
+- Atualização de empresa já gravada: `empresa_cadastrada` é consumido desde a versão 2.11 só para criar a empresa em `public.empresa` (se ela já existe, nada muda). Suspensão e mudança de cadastro continuam no token e no Identity.
 - Comparação entre `fornecedorId`/`produtoId` do pedido e os dados do fornecimento.
 - Emissão de tokens e cadastro de empresas (serviço `usuarios-service`).
 - Novas tentativas (*retry*) com espera em falhas transitórias: responsabilidade do adaptador de consumo.
@@ -1197,6 +1198,7 @@ Exceções justificadas à regra de um cenário de erro por RF: nenhuma. Atribut
 | 2.4 | 2026-11-26 | Grupo de Fornecimento e Produtos | Respostas do professor (26/11/2026): oferta com preço 0 fica fora da vitrine dos outros (RN-18, glossário, API-06); `TENANT_ADMIN` cadastra e altera as ofertas da própria empresa (RN-01, RN-17, API-04, API-07, Q-10; CA-02 ajustado); CA-63 novo. **Mudanças de comportamento:** o comprador deixa de ver a oferta com preço 0, e o `TENANT_ADMIN` recebe 201 ou 200 onde recebia 403. |
 | 2.5 | 2026-11-30 | Grupo de Fornecimento e Produtos | Observabilidade AWS (`docs/GUIA-OBSERVABILIDADE-GRUPOS.md` do kit, RNF-27/31/32): `GET /metrics` (CA-39) passa a expor `http_requests_total` com labels `service`, `method`, `path` (template da rota) e `status_code`, além do histograma `http_request_duration_seconds`; requisições HTTP passam a emitir log JSON com `correlationId` em `stdout`; camada de adaptadores ganha OpenTelemetry (OTLP → AWS X-Ray) e propagação W3C `traceparent` no Kafka e no outbox. |
 | 2.9 | 2026-12-07 | Grupo de Fornecimento e Produtos | `origem` opcional na API-04: usada só quando a empresa não tem endereço com cidade e UF, e gravada como endereço principal dela (resumo no início). Sem mudança nos eventos. Quem já manda `origem` válida continua funcionando. |
+| 2.11 | 2026-12-09 | Grupo de Fornecimento e Produtos | Consumo de `empresa_cadastrada`: grava a empresa (`tenantId`, `legalName`, `cnpj`, status `ATIVA` ou `SUSPENSA`) em `public.empresa` e os escopos `BUYER`, `SUPPLIER` e `CARRIER` como perfis em `public.empresa_perfil`, sem sobrescrever o que já existe. Como `public.empresa` exige e-mail único e `senha_hash`, mas o login é do Identity, a empresa entra com e-mail `<tenantId>@identity.invalid` (domínio reservado, que não recebe mensagens) e `senha_hash` `!IDENTITY_MANAGED!` (não é um hash, então ninguém entra com ele). Mensagem inválida vai para a DLT. Sem mudança na API nem nos eventos publicados. |
 | 2.10 | 2026-12-07 | Grupo de Fornecimento e Produtos | Correção: empresa fora de `public.empresa` recebe 422 `EMPRESA_NAO_CADASTRADA` com ou sem `origem` no corpo, como diz o resumo da versão 2.6. Antes, sem `origem`, recebia `EMPRESA_SEM_ENDERECO`. |
 | 2.8 | 2026-12-07 | Grupo de Fornecimento e Produtos | Com mais de um endereço principal, a origem vem do que tem cidade e UF (antes era o de menor id). Sem mudança na API nem nos eventos. |
 | 2.7 | 2026-12-07 | Grupo de Fornecimento e Produtos | Oferta em `fornecimentos.oferta` e eventos processados em `fornecimentos.processed_events` (migração 008 do BDSD). `criado_em` volta preenchido na consulta. 503 `CADASTRO_INDISPONIVEL` só quando a migração não foi aplicada. Sem mudança na API nem nos eventos. |

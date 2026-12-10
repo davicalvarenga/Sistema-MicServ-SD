@@ -22,7 +22,7 @@ O grupo se integra por eventos com os serviços de outros grupos da turma:
 
 | Grupo | Serviços | Integração com o nosso grupo |
 |---|---|---|
-| Autenticação (Equipe A) | `usuarios-service` (Identity-Service) | Token JWT RS256 validado em cada requisição; grava as empresas em `public.empresa` |
+| Autenticação (Equipe A) | `usuarios-service` (Identity-Service) | Token JWT RS256 validado em cada requisição. Publica `empresa_cadastrada`, que o `fornecimentos-service` consome para gravar a empresa em `public.empresa` |
 | Compra e Demanda | `demanda-service` | Consome `produto_cadastrado` |
 | Mercado, Negociação/Leilão e Pedidos | `mercado-service`, `negociacao-service`, `pedidos-service` | Mercado consome os nossos eventos. Pedidos publica os eventos que reservam e liberam estoque |
 | Logística/Transporte | `logistica-service`, `transportadoras-service` | Usa o tipo de transporte do produto |
@@ -61,8 +61,8 @@ Os tópicos e o envelope dos eventos seguem o catálogo do kit de integração. 
 Situação em 07/12/2026 (detalhes no [Status Report 03](docs/status-reports/status-report-03.md)):
 
 - Os dois serviços estão no ambiente de integração da AWS, com deploy automático: testes, varredura do Trivy e atualização de um servidor por vez.
-- Testes automatizados sobre o mesmo SQL do banco da AWS: 77 no `produtos-service` e 128 no `fornecimentos-service`. Teste de ponta a ponta com duas instâncias de cada serviço: 26 de 26 verificações.
-- Na AWS, a oferta depende de a empresa estar em `public.empresa`, o que depende do Identity-Service.
+- Testes automatizados sobre o mesmo SQL do banco da AWS: 78 no `produtos-service` e 130 no `fornecimentos-service` (09/12/2026). Teste de ponta a ponta com duas instâncias de cada serviço: 26 de 26 verificações.
+- Na AWS, a oferta depende de a empresa estar em `public.empresa`. Desde 08/12/2026, o `fornecimentos-service` grava a empresa ao consumir `empresa_cadastrada` do Identity-Service, que deixou de gravar nessa tabela (Identity-Service#40, BDSD#27).
 
 Issues ainda abertas:
 
