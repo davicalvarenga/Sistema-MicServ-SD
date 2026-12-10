@@ -4,7 +4,7 @@
 **Sistema:** Portal B2B Distribuído (disciplina de Sistemas Distribuídos)
 **Integrantes:** Daniel Carvalho Coutinho, Davi Coelho de Alvarenga, Gabriel Vicentte dos Santos Ferreira, Rafael de Castro Noleto
 **Versão:** 0.23 (esboço)
-**Data:** 04/12/2026
+**Data:** 09/12/2026
 
 > **Mudança de 04/12/2026:** os dois serviços passaram a usar as tabelas do schema `public` do grupo de Banco de Dados (repositório `zzMaverick/BDSD`). Onde este relatório fala dos schemas `produtos` e `fornecimentos`, das tabelas `reserva`, `produto_referencia` e `outbox` ou de quantidades decimais, vale a ADR-026, que descreve o modelo atual e o que mudou.
 
@@ -18,7 +18,7 @@ Este relatório documenta o que foi implementado nos serviços do grupo, cada de
 2. **Toda decisão aceita aponta onde está no código.** O campo "Evidência na implementação" recebe o caminho do arquivo, o nome do tópico ou da tabela. Uma decisão sem evidência ainda não foi implementada.
 3. **O que não foi feito é declarado.** A seção 13 lista as limitações conhecidas, e a seção 14 registra onde a implementação diverge do planejado e por quê.
 
-Os requisitos citados (RF, RNF, RN, CA) e as pendências (P) estão no [Documento de Requisitos](documento-de-requisitos.md) versão 0.4. As especificações por serviço, no modelo do Grupo de Teste, estão em [`especificacoes/`](especificacoes/): elas definem as portas (`EventBus`, `Clock` e repositório) pelas quais o código acessa banco e Kafka. As decisões em aberto estão nas [issues do repositório](https://github.com/davicalvarenga/Sistema-MicServ-SD/issues).
+Os requisitos citados (RF, RNF, RN, CA) e as pendências (P) estão no [Documento de Requisitos](documento-de-requisitos.md) versão 0.20. As especificações por serviço, no modelo do Grupo de Teste, estão em [`especificacoes/`](especificacoes/): elas definem as portas (`EventBus`, `Clock` e repositório) pelas quais o código acessa banco e Kafka. As decisões em aberto estão nas [issues do repositório](https://github.com/davicalvarenga/Sistema-MicServ-SD/issues).
 
 ---
 

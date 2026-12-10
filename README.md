@@ -40,7 +40,8 @@ O grupo se integra por eventos com os serviços de outros grupos da turma:
 | `fornecimento_atualizado`, `estoque_atualizado` | `fornecimentoId` | Publica |
 | `reserva_estoque_recusada` | `pedidoId` | Publica quando não há saldo para o pedido |
 | `pedido_criado`, `pedido_atualizado` | `pedidoId` | Consome, para reservar, liberar ou dar baixa no estoque |
-| `produtos.dlt`, `fornecimentos.dlt` | a do evento original | Publica as mensagens que falharam após 3 tentativas |
+| `empresa_cadastrada` | `tenantId` | Consome (Fornecimentos), para gravar a empresa e seus perfis em `public.empresa` |
+| `produtos.dlt`, `fornecimentos.dlt` | a do evento original | Publica as mensagens inválidas ou que falharam no processamento (hoje na 1ª falha; ver seção 14 do Relatório Técnico) |
 
 Os tópicos e o envelope dos eventos seguem o catálogo do kit de integração. O conteúdo de cada evento está no [Contrato de Eventos](docs/contrato-eventos.md).
 
@@ -48,8 +49,8 @@ Os tópicos e o envelope dos eventos seguem o catálogo do kit de integração. 
 
 | Documento | Conteúdo |
 |---|---|
-| [Documento de Requisitos](docs/documento-de-requisitos.md) | Requisitos funcionais e não funcionais, regras de negócio, casos de uso e critérios de aceitação. Referência do Grupo de Teste (QA). Versão 0.19 |
-| [Relatório Técnico](docs/relatorio-tecnico.md) | Arquitetura, implementação, análise do kit de infraestrutura e registro de cada decisão técnica com a sua justificativa. Versão 0.22 |
+| [Documento de Requisitos](docs/documento-de-requisitos.md) | Requisitos funcionais e não funcionais, regras de negócio, casos de uso e critérios de aceitação. Referência do Grupo de Teste (QA). Versão 0.20 |
+| [Relatório Técnico](docs/relatorio-tecnico.md) | Arquitetura, implementação, análise do kit de infraestrutura e registro de cada decisão técnica com a sua justificativa. Versão 0.23 |
 | [Contrato de Eventos](docs/contrato-eventos.md) | Conteúdo de cada evento publicado e consumido, com [JSON Schemas](docs/contratos/schemas/) e [exemplos](docs/contratos/exemplos/) |
 | [ESP-PRD-001: Produtos](docs/especificacoes/ESP-PRD-001_Produtos.md) e [ESP-FRN-001: Fornecimentos](docs/especificacoes/ESP-FRN-001_Fornecimentos.md) | Especificações de cada serviço no modelo ERS-LLM do Grupo de Teste, para validação do QA e geração de código com LLM |
 | [Banco](docs/banco/README.md) | Como os serviços usam o banco do grupo de Banco de Dados e os scripts que entregamos a eles (as sugestões 03 e 04 viraram as migrations 013 e 016 do BDSD) |
@@ -58,7 +59,7 @@ Os tópicos e o envelope dos eventos seguem o catálogo do kit de integração. 
 
 ## Situação atual
 
-Situação em 07/12/2026 (detalhes no [Status Report 03](docs/status-reports/status-report-03.md)):
+Situação em 10/12/2026 (baseada no [Status Report 03](docs/status-reports/status-report-03.md) de 07/12 e nas atualizações posteriores):
 
 - Os dois serviços estão no ambiente de integração da AWS, com deploy automático: testes, varredura do Trivy e atualização de um servidor por vez.
 - Testes automatizados sobre o mesmo SQL do banco da AWS: 78 no `produtos-service` e 130 no `fornecimentos-service` (09/12/2026). Teste de ponta a ponta com duas instâncias de cada serviço: 26 de 26 verificações.
