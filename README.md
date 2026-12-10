@@ -68,12 +68,9 @@ Issues ainda abertas:
 
 | Issue | Assunto |
 |---|---|
-| [#5](https://github.com/davicalvarenga/Sistema-MicServ-SD/issues/5) | Modelo de dados do fornecimento (P-20, com o professor) |
-| [#7](https://github.com/davicalvarenga/Sistema-MicServ-SD/issues/7) | Pedido de fornecimento entre fornecedor e grupo (P-13, com o professor) |
-| [#10](https://github.com/davicalvarenga/Sistema-MicServ-SD/issues/10) | Decisões internas do grupo |
 | [#12](https://github.com/davicalvarenga/Sistema-MicServ-SD/issues/12) | Kit de infraestrutura (falta o K15) |
 | [#22](https://github.com/davicalvarenga/Sistema-MicServ-SD/issues/22) | Protótipo do UX/UI diverge da API |
-| [#30](https://github.com/davicalvarenga/Sistema-MicServ-SD/issues/30) | Formato do corpo de erro |
+| [#69](https://github.com/davicalvarenga/Sistema-MicServ-SD/issues/69) | Troca da senha temporária do usuário de teste no Identity |
 
 ## Tecnologias
 
