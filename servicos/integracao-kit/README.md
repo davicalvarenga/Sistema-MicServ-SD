@@ -15,7 +15,8 @@ Como rodar o `produtos-service` e o `fornecimentos-service` dentro do kit de inf
 |---|---|
 | [`docker-compose.override.yml`](docker-compose.override.yml) | Troca o build dos contêineres `app1-produtos`, `app2-produtos`, `app1-fornecimentos` e `app2-fornecimentos` do kit pelos nossos serviços, passa as variáveis de que eles precisam Não altera nenhum arquivo do kit |
 | [`docker-compose.teste-local.yml`](docker-compose.teste-local.yml) | Contorno **opcional e só para teste local** do defeito K12 do kit (seção "Problemas encontrados no kit") |
-| [`teste_fumaca.py`](teste_fumaca.py) | Teste de ponta a ponta: HTTP nas quatro instâncias, Redpanda, PostgreSQL e token RS256 validado por JWKS |
+| [`teste_fumaca.py`](teste_fumaca.py) | Teste de ponta a ponta local: HTTP nas quatro instâncias, Redpanda, PostgreSQL e token RS256 validado por JWKS |
+| [`teste_e2e_aws.py`](teste_e2e_aws.py) | Validação ponta a ponta na AWS de integração contra o Identity-Service real (sem senhas fixas no código) |
 
 ## Pré-requisitos
 
@@ -148,7 +149,15 @@ Em 07/12/2026, os itens 1 a 3 já estavam feitos: os deploys rodam, o RDS tem as
 
 **Autenticação.** Sem o JWKS no ar, as rotas autenticadas dos nossos serviços respondem 503 `DEPENDENCIA_INDISPONIVEL`. Em 07/12/2026, o JWKS da AWS respondia 200, e um token assinado por outra chave foi recusado com 401 `TOKEN_INVALIDO`. `/health`, `/health/live` e `/health/ready` não exigem token.
 
-**Endereço:** `https://portal-b2b-integracao-alb-846612406.us-east-2.elb.amazonaws.com/api/v1/produtos` e `.../api/v1/fornecimentos`. O certificado é autoassinado (no `curl`, use `-k`).
+**Endereço:** `https://portal-b2b.printf-pedro.com.br/api/v1/produtos` e `.../api/v1/fornecimentos` (ou direto pelo ALB `https://portal-b2b-integracao-alb-846612406.us-east-2.elb.amazonaws.com`, que usa certificado autoassinado; no `curl`, use `-k`).
+
+**Validação ponta a ponta na AWS (`teste_e2e_aws.py`):**
+
+```bash
+python servicos/integracao-kit/teste_e2e_aws.py
+```
+
+O script usa contas reais do Identity-Service (pedindo as senhas no prompt ou lendo `E2E_FORNECEDOR_SENHA`, `E2E_COMPRADOR_SENHA` e opcionalmente `--transportador` / `E2E_TRANSPORTADOR_SENHA`). Em 10/12/2026 (após o PR #73, que adaptou o `produtos-service` à RLS da migration 021 do BDSD), todas as **21/21** verificações passaram em `https://portal-b2b.printf-pedro.com.br` com `fornecedor@b2b.com`, `comprador@b2b.com` e `transportador@b2b.com`.
 
 ## Problemas encontrados no kit
 

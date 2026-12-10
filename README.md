@@ -61,8 +61,9 @@ Os tópicos e o envelope dos eventos seguem o catálogo do kit de integração. 
 
 Situação em 10/12/2026 (baseada no [Status Report 03](docs/status-reports/status-report-03.md) de 07/12 e nas atualizações posteriores):
 
-- Os dois serviços estão no ambiente de integração da AWS, com deploy automático: testes, varredura do Trivy e atualização de um servidor por vez.
-- Testes automatizados sobre o mesmo SQL do banco da AWS: 78 no `produtos-service` e 130 no `fornecimentos-service` (09/12/2026). Teste de ponta a ponta com duas instâncias de cada serviço: 26 de 26 verificações.
+- Os dois serviços estão no ambiente de integração da AWS (`https://portal-b2b.printf-pedro.com.br/api/v1/produtos` e `.../api/v1/fornecimentos`), com deploy automático: testes, varredura do Trivy e atualização de um servidor por vez.
+- Testes automatizados sobre o mesmo SQL do banco da AWS: 78 no `produtos-service` e 130 no `fornecimentos-service` (09/12/2026). Teste de ponta a ponta local com duas instâncias de cada serviço: 26 de 26 verificações.
+- Validação E2E na AWS em 10/12/2026 ([`teste_e2e_aws.py`](servicos/integracao-kit/teste_e2e_aws.py), após o PR #73 para compatibilidade com a RLS da migration 021 do BDSD): **21 de 21 verificações aprovadas** com contas reais do Identity-Service (`SUPPLIER`, `BUYER` e `CARRIER`).
 - Na AWS, a oferta depende de a empresa estar em `public.empresa`. Desde 08/12/2026, o `fornecimentos-service` grava a empresa ao consumir `empresa_cadastrada` do Identity-Service, que deixou de gravar nessa tabela (Identity-Service#40, BDSD#27).
 
 Issues ainda abertas:
@@ -70,8 +71,9 @@ Issues ainda abertas:
 | Issue | Assunto |
 |---|---|
 | [#12](https://github.com/davicalvarenga/Sistema-MicServ-SD/issues/12) | Kit de infraestrutura (falta o K15) |
-| [#22](https://github.com/davicalvarenga/Sistema-MicServ-SD/issues/22) | Protótipo do UX/UI diverge da API |
-| [#69](https://github.com/davicalvarenga/Sistema-MicServ-SD/issues/69) | Troca da senha temporária do usuário de teste no Identity |
+| [#22](https://github.com/davicalvarenga/Sistema-MicServ-SD/issues/22) | Protótipo do UX/UI diverge da API (aberta [`portal-b2b-UI-UX#30`](https://github.com/HugoParzival007/portal-b2b-UI-UX/issues/30) para integrar o portal) |
+| [#69](https://github.com/davicalvarenga/Sistema-MicServ-SD/issues/69) | Troca da senha temporária do usuário de teste no Identity (senha já alterada e validada na AWS em 10/12; aguardando fechamento) |
+| [#72](https://github.com/davicalvarenga/Sistema-MicServ-SD/issues/72) | Aviso do Identity-Service sobre `empresa_atualizada` (EV-06, ainda desligado na AWS) |
 
 ## Tecnologias
 
