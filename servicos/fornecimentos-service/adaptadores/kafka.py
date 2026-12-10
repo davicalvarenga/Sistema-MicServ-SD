@@ -120,9 +120,14 @@ class BarramentoKafka:
                     if isinstance(mensagem.get("tracestate"), str):
                         carrier["tracestate"] = mensagem["tracestate"]
                 contexto = extrair_contexto_trace(carrier)
-                with iniciar_span(f"kafka.consume {registro.topic()}", self._grupo, context=contexto):
-                    for handler in self._handlers.get(registro.topic(), []):
-                        handler(mensagem)
+                try:
+                    with iniciar_span(f"kafka.consume {registro.topic()}", self._grupo, context=contexto):
+                        for handler in self._handlers.get(registro.topic(), []):
+                            handler(mensagem)
+                except Exception:
+                    # Falha fora da transação (por exemplo, o Kafka recusou a publicação depois do commit no banco).
+                    # O consumidor segue vivo; o evento já está em processed_events e não seria reprocessado.
+                    logger.exception("falha ao tratar mensagem de %s; o consumidor continua", registro.topic())
                 consumidor.commit(message=registro, asynchronous=False)
         finally:
             consumidor.close()

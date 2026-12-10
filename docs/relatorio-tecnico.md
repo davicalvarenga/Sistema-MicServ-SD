@@ -3,7 +3,7 @@
 **Grupo:** Fornecimento e Produtos
 **Sistema:** Portal B2B Distribuído (disciplina de Sistemas Distribuídos)
 **Integrantes:** Daniel Carvalho Coutinho, Davi Coelho de Alvarenga, Gabriel Vicentte dos Santos Ferreira, Rafael de Castro Noleto
-**Versão:** 0.22 (esboço)
+**Versão:** 0.23 (esboço)
 **Data:** 04/12/2026
 
 > **Mudança de 04/12/2026:** os dois serviços passaram a usar as tabelas do schema `public` do grupo de Banco de Dados (repositório `zzMaverick/BDSD`). Onde este relatório fala dos schemas `produtos` e `fornecimentos`, das tabelas `reserva`, `produto_referencia` e `outbox` ou de quantidades decimais, vale a ADR-026, que descreve o modelo atual e o que mudou.
@@ -689,15 +689,15 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
   - O item 2 muda para o peso: ele fica em `produtos.produto_detalhe` (o Pedidos e a Logística leem dali). Sem a 012 no banco, o peso volta `null`.
   - O item 3 inclui `fornecimentos.oferta` quando o `svc_produtos` pode lê-la. Hoje a 008 não dá essa leitura; a sugestão está em `docs/banco/03-sugestao-leitura-ofertas.sql`. Enquanto isso, a chave estrangeira da oferta impede a exclusão e a API responde 409.
   - Verificação: suíte completa sobre o baseline e as migrações 001 a 012 do BDSD em PostgreSQL 17.6 (77 testes no Produtos e 114 no Fornecimentos), mais um banco só com o baseline para as respostas sem as migrações. O CI usa o mesmo commit do BDSD.
-  - Continua pendente fora do nosso grupo: ninguém grava em `public.empresa`, e a oferta tem chave estrangeira para ela.
-  - Atualização de 07/12/2026: o grupo de BD aplicou a sugestão do item 3 como `013_leitura_ofertas_produtos.sql` (BDSD `0c58e32`), e o CI passou a usar esse commit. Quando a empresa tem mais de um endereço principal, a origem da oferta vem do que tem cidade e UF. O Identity passou a gravar `public.empresa` e `public.empresa_perfil` por sincronização (Matheus-Allvz/Identity-Service#40), com as migrações 015 e 016 do BDSD (`ecb46be`, usado no CI).
+  - Continua pendente fora do nosso grupo: ninguém grava em `public.empresa`, e a oferta tem chave estrangeira para ela. Resolvido do nosso lado em 08/12/2026: o `fornecimentos-service` consome `empresa_cadastrada` e grava a empresa (seção 13).
+  - Atualização de 07/12/2026: o grupo de BD aplicou a sugestão do item 3 como `013_leitura_ofertas_produtos.sql` (BDSD `0c58e32`), e o CI passou a usar esse commit. Quando a empresa tem mais de um endereço principal, a origem da oferta vem do que tem cidade e UF. O Identity anunciou a gravação de `public.empresa` e `public.empresa_perfil` por sincronização (Matheus-Allvz/Identity-Service#40), com as migrações 015 e 016 do BDSD (`ecb46be`, usado no CI), mas cancelou essa decisão em 08/12/2026; a empresa passou a ser gravada pelo nosso consumo de `empresa_cadastrada`.
   - Cidade e UF: o tenant do Identity só guarda coordenadas. Quando a empresa não tem endereço principal com cidade e UF, o cadastro da oferta aceita `origem` e o fornecimentos-service grava esse endereço em `public.endereco`, na mesma transação da oferta (ESP-FRN 2.9).
 
 ---
 
 ## 13. Limitações conhecidas, riscos e itens não implementados
 
-> Atualizado em 30/11/2026.
+> Atualizado em 09/12/2026.
 
 | Item | Motivo | Impacto |
 |---|---|---|
@@ -708,7 +708,8 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
 | Revogação do token só na expiração | A validação é local (ADR-012) e os serviços não consomem `tenant_bloqueado` e `usuario_bloqueado` | Depois de logout ou bloqueio da empresa, o token continua aceito por até 15 minutos. Risco aceito em 18/11/2026 (issue #34). Os tópicos existem no kit desde o commit `90085b3` (23/11/2026); consumir os eventos de bloqueio depende de decisão do grupo |
 | Oferta criada durante a exclusão do produto | Os dois serviços são separados; a exclusão e o fornecimento podem acontecer no mesmo segundo | Em uma janela de cerca de 1 segundo, a oferta pode ficar sem produto no catálogo. O caso é raro, porque a exclusão só vale para produto cadastrado errado e sem movimentação |
 | Oferta encerrada com reserva | O encerramento zera só o disponível; um pedido cancelado depois devolve a quantidade | A oferta volta a aparecer na vitrine com a quantidade devolvida; o fornecedor pode encerrar de novo (Q-17 da ESP-FRN-001) |
-| Consumo de `empresa_cadastrada` | Não é necessário enquanto o escopo vem no token | Nenhum na versão 1.1 |
+| Empresa gravada pelo consumo de `empresa_cadastrada` (desde 08/12/2026) | O Identity deixou de gravar em `public.empresa` (Identity-Service#40, BDSD#27), e a oferta tem chave estrangeira para ela. O `fornecimentos-service` grava a empresa ao consumir o evento | Contorno até existir o evento definitivo do Identity (EV-06). A empresa entra com e-mail `<tenantId>@identity.invalid` e `senha_hash` `!IDENTITY_MANAGED!`, porque a tabela exige os dois e o login é do Identity. Só a criação é tratada: suspensão e mudança de cadastro não atualizam `public.empresa`. Empresas cujo evento saiu do tópico (retenção de 7 dias) dependem da carga 016 do BDSD |
+| Falha ao publicar depois do commit no banco | O consumidor grava e registra o evento numa transação e publica depois (não há outbox, ADR-026) | Se o Kafka recusar a publicação, o evento seguinte não sai, mas o consumidor continua (correção de 09/12/2026; antes ele parava em silêncio) |
 
 ---
 
@@ -768,6 +769,7 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
 | 0.15 | 30/11/2026 | Novos ADR-024 (convivência validada com o DR-BD-002 do grupo de Banco de Dados e risco operacional no RDS) e ADR-025 (observabilidade AWS: logs JSON por requisição, `/metrics` Prometheus com histograma por rota e OpenTelemetry/X-Ray com `traceparent` no Kafka e outbox). Seções 3.3, 10, 13 e 15 atualizadas |
 | 0.16 | 01/12/2026 | ADR-024 revisada com a decisão do professor sobre o banco da AWS e a migração `02-migracao-produtos-fornecimentos.sql` |
 | 0.17 | 01/12/2026 | ADR-024: revisão com o RDS zerado, o pipeline de migrações do BDSD e a versão 1.1 da migração |
+| 0.23 | 09/12/2026 | Seção 13: consumo de `empresa_cadastrada` grava a empresa em `public.empresa` (contorno e limitações) e o consumidor Kafka não para mais quando uma publicação falha |
 | 0.22 | 08/12/2026 | Seção 11 com os resultados de 07/12/2026 sobre o banco do grupo de BD |
 | 0.21 | 07/12/2026 | ADR-026: `origem` opcional no cadastro da oferta, gravada como endereço principal da empresa quando ela não tem cidade e UF |
 | 0.20 | 07/12/2026 | ADR-026: migração 013 do BDSD aplicada (leitura das ofertas pelo `svc_produtos`), CI no BDSD `0c58e32` e escolha do endereço principal com cidade e UF |
