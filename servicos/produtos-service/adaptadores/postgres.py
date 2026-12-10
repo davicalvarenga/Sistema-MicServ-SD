@@ -48,8 +48,14 @@ class RepositorioProdutosPostgres:
         self._com_detalhe = self._pode_ler("produtos", "produtos.produto_detalhe")
         if not self._com_detalhe:
             logger.warning("produtos.produto_detalhe não existe ou sem permissão (migração 012 do BDSD): peso não é gravado")
-        referencias = REFERENCIAS + (("fornecimentos.oferta",) if self._pode_ler("fornecimentos", "fornecimentos.oferta") else ())
-        self._movimentado = _movimentado(referencias)
+        # A 021 do BDSD protege os dados dos outros serviços com RLS. O banco
+        # informa se existem referências sem expor pedidos ou demandas.
+        tem_funcao = self._executar(
+            "SELECT to_regprocedure('public.produto_tem_movimentacao(uuid)') IS NOT NULL", buscar="um"
+        )[0]
+        self._movimentado = "public.produto_tem_movimentacao(p.id)" if tem_funcao else _movimentado(REFERENCIAS)
+        if self._pode_ler("fornecimentos", "fornecimentos.oferta"):
+            self._movimentado = f"({self._movimentado} OR EXISTS (SELECT 1 FROM fornecimentos.oferta x WHERE x.produto_id = p.id))"
         peso = "d.peso_unitario_kg" if self._com_detalhe else "NULL::numeric"
         juncao = " LEFT JOIN produtos.produto_detalhe d ON d.produto_id = p.id" if self._com_detalhe else ""
         self._select = (f"SELECT p.id::text, p.nome, c.nome, p.unidade_medida, p.tipo_transporte_necessario, {self._movimentado}, "
