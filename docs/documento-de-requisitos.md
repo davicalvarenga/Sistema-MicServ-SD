@@ -3,8 +3,8 @@
 **Grupo:** Fornecimento e Produtos
 **Sistema:** Portal B2B Distribuído (disciplina de Sistemas Distribuídos)
 **Integrantes:** Daniel Carvalho Coutinho, Davi Coelho de Alvarenga, Gabriel Vicentte dos Santos Ferreira, Rafael de Castro Noleto
-**Versão:** 0.19 (rascunho para revisão interna)
-**Data:** 04/12/2026
+**Versão:** 0.20 (rascunho para revisão interna)
+**Data:** 10/12/2026
 
 > **Mudança de 04/12/2026 (F25, P-38):** os serviços passaram a usar as tabelas do `public` do grupo de Banco de Dados. Quantidades de fornecimento agora são inteiras (até 2147483647), `quantidade_reservada` vem sempre 0, a origem vem do endereço principal da empresa e peso unitário, autor e datas do produto voltam `null`. Detalhes na ADR-026 do [Relatório Técnico](relatorio-tecnico.md).
 
@@ -77,6 +77,7 @@ Os itens abaixo pertencem a outros grupos. Este documento descreve apenas a inte
 | F23 | Decisão do professor sobre o banco da AWS, repassada ao grupo em 30/11/2026: quem controla o RDS usa unicamente o SQL do repositório do grupo de Banco de Dados (`zzMaverick/BDSD`), e o banco só muda por migração publicada nesse repositório |
 | F24 | Aviso da Infraestrutura (Pedro Cardoso) em 01/12/2026 e guia `docs/GUIA-DEPLOY-BANCO.md` do kit (commit `c5eb3b1`): o RDS foi zerado e recriado com o `01_estrutura.sql` e o `02_carga_perfis.sql` do BDSD; mudanças novas entram como arquivos numerados em `migrations/` do BDSD, validados num PostgreSQL 17.6 limpo e aplicados no RDS pelo GitHub Actions |
 | F25 | Decisão do grupo de Banco de Dados em 02/12/2026: manter o modelo único do `public` (repositório `zzMaverick/BDSD`, commit `a547975`) e não incluir a migração dos schemas `produtos` e `fornecimentos`; os serviços se adaptam ao modelo. Pedidos do grupo para os pontos que não dão para adaptar no código: [zzMaverick/BDSD#7](https://github.com/zzMaverick/BDSD/issues/7), de 03/12/2026 |
+| F26 | Respostas do professor em 10/12/2026 às perguntas da issue #5 e da issue #7: (1) o mesmo fornecedor pode ter duas ofertas do mesmo produto em depósitos de cidades diferentes; (2) oferta com preço zero e estoque não aparece na vitrine ("não faz nem sentido"); (3) o "pedido de fornecimento entre fornecedor e grupo" é decisão do grupo, e outro fluxo, se necessário, é pedido com justificativa, com análise de cenários junto à Infraestrutura |
 
 Quando F8 divergir de uma orientação do professor (F2, F3, F6, F7), vale a do professor, e a divergência é registrada como pendência para alinhamento com o grupo de Infraestrutura. Quando os próprios arquivos de F8 divergirem entre si, vale o que está implementado (script de tópicos, script do banco e código), e a divergência também é registrada.
 
@@ -183,7 +184,7 @@ Uma mesma empresa pode ter os perfis de fornecedor, comprador e transportadora a
 | RF-15 | Sempre que o estoque mudar, o serviço deve publicar o evento `estoque_atualizado`, com chave `fornecimentoId` | F2, F5, F8 | Confirmado |
 | RF-16 | O serviço de Fornecimentos deve consumir os eventos de produto para manter uma referência local dos produtos válidos | F5, F8, F4 | Confirmado para `produto_cadastrado` (F8). Alteração e exclusão: `produto_atualizado` e `produto_excluido` (P-26) |
 | RF-17 | O serviço de Fornecimentos deve consumir o evento `empresa_cadastrada` para reconhecer as empresas com perfil de fornecedor | F2, F8 | Confirmado (conteúdo do evento: P-12) |
-| RF-18 | O sistema deve publicar e consumir eventos de pedido de fornecimento entre fornecedor e grupo | F5 | Pendente (P-13) |
+| RF-18 | O sistema deve publicar e consumir eventos de pedido de fornecimento entre fornecedor e grupo | F5, F26 | Atendido por `fornecimento_criado` (P-13) |
 | RF-19 | Ao consumir o evento de cancelamento de pedido, o serviço deve devolver a quantidade reservada à quantidade disponível | F6, F17 | Confirmado (status `CANCELADO`, F17) |
 | RF-20 | Ao consumir o evento de conclusão da venda, o serviço deve dar baixa definitiva na quantidade reservada | F6, F17 | Confirmado (status `VENDA_CONCLUIDA`, publicado uma vez por pedido no fechamento da negociação, F17) |
 | RF-21 | Os eventos de produto devem conter o tipo de transporte e o peso unitário, para que o grupo de Pedidos os repasse à Logística/Transporte no `pedido_criado` (ou para que a Logística os consuma no plano B) | F6, F4, F11 | Confirmado |
@@ -490,7 +491,7 @@ Os tópicos, as chaves e os consumidores abaixo seguem o catálogo do kit de inf
 | `pedido_atualizado` | Fornecimentos | Consome (cancelamento devolve, venda dá baixa) | `pedidoId` | | Confirmado (F17) |
 | `produtos.dlt` | Produtos | Publica (falhas) | a do evento original | | Confirmado (1 partição, retenção de 14 dias) |
 | `fornecimentos.dlt` | Fornecimentos | Publica (falhas) | a do evento original | | Confirmado (1 partição, retenção de 14 dias) |
-| Pedido de fornecimento | A definir | Publica e consome | A definir | | Pendente (P-13) |
+| Pedido de fornecimento | Fornecimentos (`fornecimento_criado`) | Publica | `fornecimentoId` | | Decidido pelo grupo (P-13, F26) |
 
 **Envelope e conteúdo.** Todos os eventos usam o envelope canônico do RNF-13. O conteúdo do `payload` de cada evento, com JSON Schema e exemplo, está no [Contrato de Eventos](contrato-eventos.md).
 
@@ -549,15 +550,15 @@ Pendências resolvidas continuam na tabela, marcadas, para manter o histórico. 
 | P-10 | **Resolvida pelo F16 e pelo F19.** A categoria é uma lista fixa definida pelo grupo: `GRAOS`, `INSUMOS`, `SUBPRODUTOS`, `LATICINIOS`, `CARNES`, `HORTIFRUTI`, `BEBIDAS` e `OUTROS` (ESP-PRD-001, RN-09), a partir dos produtos do protótipo do UX e da turma. Ampliar a lista é nova versão da ESP | |
 | P-11 | **Resolvida pelo F16.** A oferta pode ser alterada (repor quantidade, mudar o preço, que passa a valer para todo o estoque da oferta) e encerrada, zerando o estoque. O estoque não é cancelado nem apagado, para manter o histórico (RN-14, RN-15). O tópico do evento continua pendente (P-37) | |
 | P-12 | **Resolvida pelo F10.** O `payload` de `empresa_cadastrada` tem `tenant_id`, `group_id`, `cnpj`, `legal_name`, `branch_type`, `geo_lat`, `geo_lng`, `status` e `scopes` | |
-| P-13 | "Pedido de fornecimento entre fornecedor e grupo" corresponde ao `fornecimento_criado` ou é outro fluxo? O kit não tem tópico com esse nome | Professor |
+| P-13 | **Resolvida pelo F26.** O professor deixou a decisão com o grupo. Decisão: o pedido de fornecimento é o `fornecimento_criado`, que o fornecedor publica ao ofertar e que o Mercado consome. Nenhum fluxo novo foi pedido; se for preciso, o pedido vai à Infraestrutura com justificativa | |
 | P-14 | **Resolvida pelo F8.** O kit inclui Prometheus, Grafana, Loki, Jaeger e Alertmanager, e exige `/health`, `/health/ready`, `/metrics` e logs JSON (RNF-11, RNF-22) | |
 | P-15 | **Resolvida.** O preço é em reais (BRL), com 2 casas decimais (RD-04). O JSON leva só o número, sem símbolo nem código de moeda. Resposta à pergunta 8, informada pelo grupo em 16/11/2026 | |
 | P-16 | **Resolvida pelo F17, salvo a criação do tópico.** O grupo de Pedidos aceitou o evento `reserva_estoque_recusada` (motivos `ESTOQUE_INSUFICIENTE` e `FORNECIMENTO_INEXISTENTE`) e cancela o pedido ao recebê-lo. O tópico ainda não existe no kit (issue #12). Pergunta original: como o serviço avisa o grupo de Pedidos quando chega um pedido com quantidade maior que a disponível? O kit não tem tópico para falha de reserva | Grupo de Mercado, Negociação/Leilão e Pedidos; Infraestrutura |
 | P-17 | **Resolvida pelo F8.** Os nomes do diagrama são tópicos: um tópico por tipo de evento | |
 | P-18 | **Resolvida pelo F8.** Metas de desempenho do Grupo de Teste no RNF-25 | |
 | P-19 | **Resolvida pelo F8.** Consumidores na seção 9. Resta a Logística (P-27) | |
-| P-20 | **Parcialmente resolvida.** Vários fornecedores podem ofertar o mesmo produto (F6, F14). Para o mesmo fornecedor com mais de uma oferta do mesmo produto, o professor respondeu que "não é usual" e pediu um caso para analisar (F14). O serviço hoje permite. Se o professor decidir que não pode, o cadastro passa a recusar a segunda oferta (restrição única por fornecedor e produto). Mesmo assim, o `fornecimentoId` no `pedido_criado` continua sendo a forma direta de indicar a oferta (P-02) | Professor (caso enviado para análise) |
-| P-21 | **Resolvida pelo F16 e pelo F19.** Preço e quantidade podem ser zero; a oferta com quantidade zero ou com preço zero não aparece para os compradores (RN-16; ESP-FRN-001 v2.4, RN-18) | |
+| P-20 | **Resolvida pelo F26.** O mesmo fornecedor pode ter mais de uma oferta do mesmo produto, por exemplo em depósitos de cidades diferentes (a origem entra no frete). O serviço já permite; nada muda | |
+| P-21 | **Resolvida pelo F16, pelo F19 e confirmada pelo F26.** Preço e quantidade podem ser zero; a oferta com quantidade zero ou com preço zero não aparece para os compradores (RN-16; ESP-FRN-001 v2.4, RN-18) | |
 | P-22 | **Resolvida pelo F8.** Os front-ends são do grupo de UX/UI. O nosso grupo entrega a API e os erros no padrão RFC 7807, que o front-end exibe | |
 | P-23 | **Resolvida pelo F9.** Pedidos é do grupo de Mercado, Negociação/Leilão e Pedidos | |
 | P-24 | **Resolvida pelo F8.** O grupo de Banco de Dados faz a modelagem, o DDL, as roles, a auditoria e as migrações | |
@@ -624,3 +625,4 @@ Pendências resolvidas continuam na tabela, marcadas, para manter o histórico. 
 | 0.17 | 01/12/2026 | Decisão do professor sobre o banco da AWS (F23); P-38 encaminhada com a migração `02-migracao-produtos-fornecimentos.sql` |
 | 0.18 | 01/12/2026 | Fonte F24 (RDS zerado e pipeline de migrações do BDSD); P-38 atualizada com a versão 1.1 da migração |
 | 0.19 | 04/12/2026 | Fonte F25 (decisão do grupo de Banco de Dados e BDSD#7). Adaptação dos serviços ao `public`: RD-04 com quantidade inteira, P-28 substituída e P-38 parcialmente resolvida |
+| 0.20 | 10/12/2026 | Respostas do professor (F26): P-13 e P-20 resolvidas, RF-18 atendido por `fornecimento_criado`, P-21 confirmada (preço zero fora da vitrine) |
