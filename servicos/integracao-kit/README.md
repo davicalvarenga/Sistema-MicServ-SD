@@ -149,7 +149,7 @@ Em 07/12/2026, os itens 1 a 3 já estavam feitos: os deploys rodam, o RDS tem as
 
 **Autenticação.** Sem o JWKS no ar, as rotas autenticadas dos nossos serviços respondem 503 `DEPENDENCIA_INDISPONIVEL`. Em 07/12/2026, o JWKS da AWS respondia 200, e um token assinado por outra chave foi recusado com 401 `TOKEN_INVALIDO`. `/health`, `/health/live` e `/health/ready` não exigem token.
 
-**Endereço:** `https://portal-b2b.printf-pedro.com.br/api/v1/produtos` e `.../api/v1/fornecimentos` (ou direto pelo ALB `https://portal-b2b-integracao-alb-846612406.us-east-2.elb.amazonaws.com`, que usa certificado autoassinado; no `curl`, use `-k`).
+**Endereço:** `https://portal-b2b.printf-pedro.com.br/api/v1/produtos` e `.../api/v1/fornecimentos` (o endereço direto do ALB responde 403 desde 10/12, porque o kit só aceita o domínio).
 
 **Validação ponta a ponta na AWS (`teste_e2e_aws.py`):**
 

@@ -7,7 +7,6 @@ senhas no código.
 Uso:
   python servicos/integracao-kit/teste_e2e_aws.py
   python servicos/integracao-kit/teste_e2e_aws.py --fornecedor fornecedor@b2b.com --comprador comprador@b2b.com
-  python servicos/integracao-kit/teste_e2e_aws.py --base https://portal-b2b-integracao-alb-846612406.us-east-2.elb.amazonaws.com --insecure
 
 Variáveis de ambiente opcionais (evitam digitação interativa):
   E2E_BASE_URL, E2E_FORNECEDOR_EMAIL, E2E_FORNECEDOR_SENHA,
