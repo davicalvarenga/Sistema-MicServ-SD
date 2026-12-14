@@ -304,9 +304,11 @@ def create_app(event_bus: EventBus, clock: Clock, repositorio: RepositorioFornec
                         movimentos.append(("ENCERRAMENTO", int(resultado[1])))
                 if alterado is None:
                     raise RuntimeError(f"Fornecimento {fornecimento_id} não pôde ser alterado.")
+        except ErroApi:
+            raise
         except Exception:
             logger.exception("falha ao alterar fornecimento", extra={"correlationId": correlation_id(request)})
-            raise ErroApi(500, "ERRO_INTERNO", "Não foi possível alterar o fornecimento.")
+            raise ErroApi(500, "ERRO_INTERNO", "Não foi possível alterar o fornecimento por uma falha interna inesperada. Tente novamente em instantes.")
         correlacao = correlation_id(request)
         for operacao, quantidade in movimentos:
             topico, chave, dados = estoque_atualizado(alterado, operacao, quantidade, None)

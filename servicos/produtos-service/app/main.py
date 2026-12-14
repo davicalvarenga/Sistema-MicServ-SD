@@ -150,7 +150,8 @@ def create_app(event_bus: EventBus, clock: Clock, repositorio: ProdutoRepositori
             raise ErroApi(
                 409,
                 "PRODUTO_DUPLICADO",
-                f"Já existe um produto cadastrado com o nome '{nome}' na categoria {categoria}.",
+                f"Não foi possível salvar porque já existe o produto '{nome}' cadastrado na categoria {categoria}. "
+                "Use o produto existente no catálogo ou escolha outro nome ou categoria.",
             )
 
     @app.post("/api/v1/produtos", status_code=201)
@@ -176,7 +177,7 @@ def create_app(event_bus: EventBus, clock: Clock, repositorio: ProdutoRepositori
             raise
         except Exception:
             logger.exception("falha ao gravar produto", extra={"correlationId": correlation_id(request)})
-            raise ErroApi(500, "ERRO_INTERNO", "Não foi possível gravar o produto.")
+            raise ErroApi(500, "ERRO_INTERNO", "Não foi possível gravar o produto por uma falha interna inesperada. Tente novamente em instantes.")
         publicar("produto_cadastrado", produto["produto_id"], correlation_id(request), _payload_evento(produto, instante_evento(agora)))
         logger.info(f"produto cadastrado {produto['produto_id']}", extra={"correlationId": correlation_id(request)})
         return JSONResponse(_projecao(produto), status_code=201)
@@ -225,7 +226,7 @@ def create_app(event_bus: EventBus, clock: Clock, repositorio: ProdutoRepositori
             raise
         except Exception:
             logger.exception("falha ao alterar produto", extra={"correlationId": correlation_id(request)})
-            raise ErroApi(500, "ERRO_INTERNO", "Não foi possível alterar o produto.")
+            raise ErroApi(500, "ERRO_INTERNO", "Não foi possível alterar o produto por uma falha interna inesperada. Tente novamente em instantes.")
         if not alterado:
             # O fornecimento_criado chegou entre a leitura e a gravação
             raise ErroApi(409, "PRODUTO_COM_MOVIMENTACAO", "O produto passou a ter fornecimento e não pode mais ser alterado.")

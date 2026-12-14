@@ -24,10 +24,11 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
 
+import psycopg2
 from psycopg2 import errors
 from psycopg2.pool import ThreadedConnectionPool
 
-from app.http_comum import ErroApi
+from app.erros import ErroApi
 
 logger = logging.getLogger(__name__)
 
@@ -97,12 +98,21 @@ class RepositorioFornecimentosPostgres:
             if avulsa:
                 conexao.commit()
             return resultado
-        except (errors.UndefinedTable, errors.InvalidSchemaName) as erro:
+        except (errors.UndefinedTable, errors.InvalidSchemaName, errors.InsufficientPrivilege) as erro:
             if avulsa:
                 conexao.rollback()
-            logger.error(f"tabela do BDSD ausente: {erro}")
+            logger.error(f"tabela ou permissão do BDSD ausente: {erro}")
             raise ErroApi(503, "CADASTRO_INDISPONIVEL", "O banco ainda não tem o schema fornecimentos "
                                                         "(migração 008_fornecimentos.sql do BDSD).") from erro
+        except (errors.StringDataRightTruncation, errors.NumericValueOutOfRange, errors.CheckViolation) as erro:
+            if avulsa:
+                conexao.rollback()
+            raise ErroApi(422, "DADOS_INVALIDOS", "Os valores enviados ultrapassam os limites aceitos pelo banco (preço, quantidade ou origem).") from erro
+        except (psycopg2.OperationalError, psycopg2.InterfaceError) as erro:
+            if avulsa:
+                conexao.rollback()
+            logger.error(f"banco de fornecimentos indisponível: {erro}")
+            raise ErroApi(503, "DEPENDENCIA_INDISPONIVEL", "O banco de dados está temporariamente indisponível. Tente novamente em instantes.") from erro
         except BaseException:
             if avulsa:
                 conexao.rollback()

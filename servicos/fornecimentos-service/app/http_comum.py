@@ -19,6 +19,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from .erros import MENSAGENS_PADRAO, TITULOS, ErroApi, mensagem_amigavel
+
 
 class Clock(Protocol):
     def now(self) -> datetime: ...
@@ -33,44 +35,9 @@ ESCOPOS = ("SUPPLIER", "BUYER", "CARRIER", "TENANT_ADMIN")
 EMISSOR_PADRAO = "identity-service"
 AUDIENCIA_PADRAO = "b2b-platform"
 
-TITULOS = {
-    "TOKEN_AUSENTE": "Não Autenticado",
-    "TOKEN_INVALIDO": "Token Inválido",
-    "TOKEN_EXPIRADO": "Token Expirado",
-    "PERFIL_NAO_PERMITIDO": "Acesso Negado",
-    "CONTEXTO_NAO_SELECIONADO": "Contexto Não Selecionado",
-    "CONTEXTO_DE_GRUPO_NAO_PERMITIDO": "Contexto de Grupo Não Permitido",
-    "PRODUTO_DE_OUTRA_EMPRESA": "Produto de Outra Empresa",
-    "FORNECIMENTO_DE_OUTRA_EMPRESA": "Fornecimento de Outra Empresa",
-    "PRODUTO_COM_MOVIMENTACAO": "Produto com Movimentação",
-    "PRODUTO_DUPLICADO": "Produto Duplicado",
-    "PRODUTO_NAO_ENCONTRADO": "Produto Não Encontrado",
-    "FORNECIMENTO_NAO_ENCONTRADO": "Fornecimento Não Encontrado",
-    "ROTA_NAO_ENCONTRADA": "Rota Não Encontrada",
-    "METODO_NAO_PERMITIDO": "Método Não Permitido",
-    "DADOS_INVALIDOS": "Dados Inválidos",
-    "PRODUTO_INEXISTENTE": "Produto Inexistente",
-    "PAGINACAO_INVALIDA": "Paginação Inválida",
-    "ERRO_INTERNO": "Erro Interno",
-    "DEPENDENCIA_INDISPONIVEL": "Dependência Indisponível",
-    "EMPRESA_SEM_ENDERECO": "Empresa sem Endereço",
-    "EMPRESA_NAO_CADASTRADA": "Empresa Não Cadastrada",
-    "CADASTRO_INDISPONIVEL": "Cadastro Indisponível",
-}
-
 ROTAS_PUBLICAS = ("/health", "/health/live", "/health/ready", "/metrics", "/docs", "/openapi.json", "/docs/oauth2-redirect")
 
 _INTEIRO = re.compile(r"^[0-9]+$")
-
-
-class ErroApi(Exception):
-    """Erro de negócio que vira uma resposta RFC 7807."""
-
-    def __init__(self, status: int, codigo: str, detalhe: str):
-        super().__init__(detalhe)
-        self.status = status
-        self.codigo = codigo
-        self.detalhe = detalhe
 
 
 def preenchido(valor: Any) -> bool:
@@ -107,12 +74,12 @@ def correlation_id(request: Request) -> str:
     return request.state.correlation_id
 
 
-def resposta_erro(request: Request, clock: Clock, status: int, codigo: str, detalhe: str) -> JSONResponse:
+def resposta_erro(request: Request, clock: Clock, status: int, codigo: str, detalhe: str | None = None) -> JSONResponse:
     corpo = {
         "type": "https://portal-b2b.corp/erros/" + codigo.lower().replace("_", "-"),
-        "title": TITULOS[codigo],
+        "title": TITULOS.get(codigo, TITULOS["ERRO_INTERNO"]),
         "status": status,
-        "detail": detalhe,
+        "detail": mensagem_amigavel(codigo, detalhe),
         "instance": request.url.path,
         "codigo": codigo,
         "correlationId": correlation_id(request),
@@ -265,7 +232,7 @@ def configurar_http(app: FastAPI, clock: Clock, nome_servico: str, dependencias_
             resposta = await call_next(request)
         except Exception:
             logger.exception("erro nao tratado", extra={"correlationId": request.state.correlation_id})
-            resposta = resposta_erro(request, clock, 500, "ERRO_INTERNO", "Erro interno do serviço.")
+            resposta = resposta_erro(request, clock, 500, "ERRO_INTERNO", MENSAGENS_PADRAO["ERRO_INTERNO"])
         resposta.headers["X-Correlation-Id"] = request.state.correlation_id
         if request.url.path != "/metrics":
             duracao = time.perf_counter() - inicio
@@ -295,10 +262,10 @@ def configurar_http(app: FastAPI, clock: Clock, nome_servico: str, dependencias_
     @app.exception_handler(StarletteHTTPException)
     async def tratar_http(request: Request, erro: StarletteHTTPException):
         if erro.status_code == 405:
-            return resposta_erro(request, clock, 405, "METODO_NAO_PERMITIDO", "Método não permitido para esta rota.")
+            return resposta_erro(request, clock, 405, "METODO_NAO_PERMITIDO", MENSAGENS_PADRAO["METODO_NAO_PERMITIDO"])
         if erro.status_code == 404:
-            return resposta_erro(request, clock, 404, "ROTA_NAO_ENCONTRADA", "Rota não encontrada.")
-        return resposta_erro(request, clock, 500, "ERRO_INTERNO", "Erro interno do serviço.")
+            return resposta_erro(request, clock, 404, "ROTA_NAO_ENCONTRADA", MENSAGENS_PADRAO["ROTA_NAO_ENCONTRADA"])
+        return resposta_erro(request, clock, 500, "ERRO_INTERNO", MENSAGENS_PADRAO["ERRO_INTERNO"])
 
     @app.get("/health", include_in_schema=False)
     async def saude():
@@ -396,7 +363,8 @@ def criar_logger(nome: str):
 
 
 __all__ = [
-    "AUDIENCIA_PADRAO", "ChavesPublicas", "Clock", "EMISSOR_PADRAO", "ErroApi", "ESCOPOS", "ROTAS_PUBLICAS", "Response", "agora_utc", "autenticar",
-    "configurar_http", "corpo_json", "correlation_id", "criar_logger", "empresas_do_token", "envelope", "exigir_escopo",
-    "filtro_texto", "instante", "paginacao", "preenchido", "resposta_erro",
+    "AUDIENCIA_PADRAO", "ChavesPublicas", "Clock", "EMISSOR_PADRAO", "ErroApi", "ESCOPOS", "MENSAGENS_PADRAO", "ROTAS_PUBLICAS",
+    "Response", "TITULOS", "agora_utc", "autenticar", "configurar_http", "corpo_json", "correlation_id", "criar_logger",
+    "empresas_do_token", "envelope", "exigir_escopo", "filtro_texto", "instante", "mensagem_amigavel", "paginacao", "preenchido",
+    "resposta_erro",
 ]

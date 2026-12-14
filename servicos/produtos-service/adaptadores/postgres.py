@@ -14,8 +14,11 @@ As tabelas das migrações são procuradas ao conectar: sem a 012, o peso volta 
 import logging
 import uuid
 
+import psycopg2
 from psycopg2 import errors
 from psycopg2.pool import ThreadedConnectionPool
+
+from app.erros import ErroApi
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +84,32 @@ class RepositorioProdutosPostgres:
                 if buscar == "todos":
                     return cursor.fetchall()
                 return None
+        except errors.UniqueViolation as erro:
+            raise ErroApi(
+                409,
+                "PRODUTO_DUPLICADO",
+                "Já existe um produto cadastrado com esse mesmo nome nesta categoria. Use o produto existente ou cadastre com outro nome.",
+            ) from erro
+        except (errors.StringDataRightTruncation, errors.NumericValueOutOfRange, errors.CheckViolation) as erro:
+            raise ErroApi(
+                422,
+                "DADOS_INVALIDOS",
+                "Um ou mais campos ultrapassam os limites aceitos pelo banco (nome até 150 caracteres ou peso inválido).",
+            ) from erro
+        except (errors.UndefinedTable, errors.InvalidSchemaName, errors.InsufficientPrivilege) as erro:
+            logger.error("estrutura ou permissão ausente no banco de produtos: %s", erro)
+            raise ErroApi(
+                503,
+                "CADASTRO_INDISPONIVEL",
+                "Estrutura ou permissão de banco necessária para Produtos ainda não está disponível.",
+            ) from erro
+        except (psycopg2.OperationalError, psycopg2.InterfaceError) as erro:
+            logger.error("banco de produtos indisponível: %s", erro)
+            raise ErroApi(
+                503,
+                "DEPENDENCIA_INDISPONIVEL",
+                "O banco de dados está temporariamente indisponível para concluir a operação. Tente novamente em instantes.",
+            ) from erro
         finally:
             self._pool.putconn(conexao)
 
