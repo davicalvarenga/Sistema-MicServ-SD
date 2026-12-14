@@ -1,0 +1,9 @@
+# F-27: produtos recadastrados pela API de Produtos em 14/12/2026 (~13:15 UTC) e consultados no Mercado
+# GET /api/v1/mercado/produtos/{id}/balanco como vendedor@b2b.com (SUPPLIER)
+Batata-inglesa       7918a8f7-6fdf-4271-9455-fbebc05ceccd 200
+Ervilha congelada    00a3f00f-c463-4213-9928-30072bf0b20a 200
+Feijão carioca       08d63df4-e007-4918-8a8d-70ee3a06d600 200
+Leite pasteurizado   611d259d-b620-493a-85a5-12632e5351ed 200
+Óleo de soja         db58a864-1046-423a-b040-1a86107954b4 200
+Queijo minas frescal 991226d1-75e0-4115-916e-208972520120 200
+# antes (relatório QA): 404 PRODUTO_NAO_ENCONTRADO para os 6 originais inseridos direto no banco
