@@ -43,6 +43,7 @@ TITULOS = {
     "PRODUTO_DE_OUTRA_EMPRESA": "Produto de Outra Empresa",
     "FORNECIMENTO_DE_OUTRA_EMPRESA": "Fornecimento de Outra Empresa",
     "PRODUTO_COM_MOVIMENTACAO": "Produto com Movimentação",
+    "PRODUTO_DUPLICADO": "Produto Duplicado",
     "PRODUTO_NAO_ENCONTRADO": "Produto Não Encontrado",
     "FORNECIMENTO_NAO_ENCONTRADO": "Fornecimento Não Encontrado",
     "ROTA_NAO_ENCONTRADA": "Rota Não Encontrada",

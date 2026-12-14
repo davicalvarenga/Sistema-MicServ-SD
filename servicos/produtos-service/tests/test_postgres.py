@@ -175,3 +175,31 @@ def test_banco_sem_as_migracoes(baseline):
     assert repo.obter(r.json()["produto_id"])["peso_unitario_kg"] is None
     cliente.put(f"/api/v1/produtos/{r.json()['produto_id']}", json=PRODUTO_VALIDO, headers=auth())
     assert cliente.delete(f"/api/v1/produtos/{r.json()['produto_id']}", headers=auth()).status_code == 204
+
+
+def test_produto_duplicado_mesma_categoria_no_postgres(banco):
+    from tests.conftest import PRODUTO_VALIDO, auth
+
+    repo, _, cliente = _cliente(banco[1])
+    base = {**PRODUTO_VALIDO, "nome": "Arroz branco", "categoria": "GRAOS"}
+    p1 = cliente.post("/api/v1/produtos", json=base, headers=auth())
+    assert p1.status_code == 201
+    pid1 = p1.json()["produto_id"]
+
+    assert repo.existe_duplicado("GRAOS", "  arroz   branco ") is True
+    assert repo.existe_duplicado("GRAOS", "arroz branco", ignorar_produto_id=pid1) is False
+    assert repo.existe_duplicado("OUTROS", "arroz branco") is False
+
+    dup = cliente.post("/api/v1/produtos", json={**base, "nome": "  ARROZ   branco "}, headers=auth())
+    assert dup.status_code == 409 and dup.json()["codigo"] == "PRODUTO_DUPLICADO"
+
+    p2 = cliente.post("/api/v1/produtos", json={**base, "categoria": "OUTROS"}, headers=auth())
+    assert p2.status_code == 201
+    pid2 = p2.json()["produto_id"]
+
+    assert cliente.put(f"/api/v1/produtos/{pid1}", json={**base, "unidade": "TON"}, headers=auth()).status_code == 200
+    colisao = cliente.put(f"/api/v1/produtos/{pid2}", json=base, headers=auth())
+    assert colisao.status_code == 409 and colisao.json()["codigo"] == "PRODUTO_DUPLICADO"
+
+    assert cliente.delete(f"/api/v1/produtos/{pid1}", headers=auth()).status_code == 204
+    assert cliente.post("/api/v1/produtos", json=base, headers=auth()).status_code == 201

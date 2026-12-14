@@ -68,6 +68,17 @@ class FakeRepoProdutos:
         self.pronto = True
         self.trava = threading.RLock()
 
+    def existe_duplicado(self, categoria, nome, ignorar_produto_id=None):
+        """Verifica se já existe produto ativo com o mesmo nome normalizado na categoria."""
+        alvo = " ".join(nome.split()).casefold()
+        with self.trava:
+            return any(
+                pid != ignorar_produto_id
+                and p["categoria"] == categoria
+                and " ".join(p["nome"].split()).casefold() == alvo
+                for pid, p in self.produtos.items()
+            )
+
     def inserir(self, produto):
         if self.falhar_insercao:
             raise RuntimeError("banco indisponível")

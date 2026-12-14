@@ -92,6 +92,22 @@ class RepositorioProdutosPostgres:
             "WHERE NOT EXISTS (SELECT 1 FROM public.categoria_produto c WHERE c.nome = n)",
             (list(categorias),))
 
+    def existe_duplicado(self, categoria: str, nome: str, ignorar_produto_id: str | None = None) -> bool:
+        """Verifica se já existe produto ativo com o mesmo nome normalizado na categoria."""
+        nome_normalizado = " ".join(nome.split()).lower()
+        sql = (
+            "SELECT 1 FROM public.produto p "
+            "JOIN public.categoria_produto c ON c.id = p.categoria_id "
+            "WHERE p.ativo AND c.nome = %s "
+            "AND lower(regexp_replace(btrim(p.nome), '[[:space:]]+', ' ', 'g')) = %s"
+        )
+        parametros: tuple = (categoria, nome_normalizado)
+        pid = _uuid(ignorar_produto_id) if ignorar_produto_id is not None else None
+        if pid is not None:
+            sql += " AND p.id <> %s"
+            parametros += (pid,)
+        return self._executar(sql + " LIMIT 1", parametros, "um") is not None
+
     def inserir(self, produto: dict) -> None:
         sql = ("INSERT INTO public.produto (id, categoria_id, nome, unidade_medida, tipo_transporte_necessario) "
                "SELECT %s, c.id, %s, %s, %s FROM public.categoria_produto c WHERE c.nome = %s ORDER BY c.id LIMIT 1 RETURNING id")

@@ -234,7 +234,7 @@ def test_CA21(amb):
 
 def test_CA22(amb):
     cadastrar(amb)
-    cadastrar(amb)
+    cadastrar(amb, {**PRODUTO_VALIDO, "nome": "Leite desnatado"})
     amb.cliente.get(f"{URL}/PROD-INEXISTENTE", headers=auth("BUYER"))
     texto = amb.cliente.get("/metrics").text
     assert 'http_requests_total{service="produtos-service",method="POST",path="/api/v1/produtos",status_code="201"} 2' in texto
@@ -332,11 +332,11 @@ def test_CA28(amb):
     pid = r.json()["produto_id"]
     assert amb.cliente.get(f"{URL}/{pid}", headers=auth("BUYER")).json() == r.json()
     assert amb.bus.publicadas[0]["message"]["payload"]["pesoUnitarioKg"] == 12.35
-    r = cadastrar(amb, {**corpo, "peso_unitario_kg": None})
+    r = cadastrar(amb, {**corpo, "nome": "Caixa de leite sem peso", "peso_unitario_kg": None})
     assert r.status_code == 201 and r.json()["peso_unitario_kg"] is None
     assert amb.bus.publicadas[1]["message"]["payload"]["pesoUnitarioKg"] is None
     for limite in (0.001, 999999999.999):
-        r = cadastrar(amb, {**corpo, "peso_unitario_kg": limite})
+        r = cadastrar(amb, {**corpo, "nome": f"Caixa de leite {limite}", "peso_unitario_kg": limite})
         assert r.status_code == 201 and r.json()["peso_unitario_kg"] == limite
 
 
@@ -512,3 +512,32 @@ def test_CA41(amb):
     assert r.status_code == 204 and amb.bus.publicadas[-1]["topic"] == "produto_excluido"
     r = cadastrar(amb, escopo="TENANT_ADMIN")
     assert r.status_code == 201 and amb.bus.publicadas[-1]["topic"] == "produto_cadastrado"
+
+
+def test_produto_duplicado_mesma_categoria(amb):
+    """Não permite dois produtos ativos com o mesmo nome normalizado na mesma categoria; em outra categoria permite."""
+    base = {"nome": "Arroz branco", "categoria": "GRAOS", "unidade": "KG", "tipo_transporte": "CARGA_SECA"}
+    r1 = cadastrar(amb, base)
+    assert r1.status_code == 201
+    pid1 = r1.json()["produto_id"]
+
+    # Mesmo nome (variando caixa e espaços) na mesma categoria -> 409 PRODUTO_DUPLICADO
+    amb.bus.publicadas.clear()
+    dup = cadastrar(amb, {**base, "nome": "  arroz   BRANCO "})
+    assert dup.status_code == 409 and dup.json()["codigo"] == "PRODUTO_DUPLICADO"
+    _verificar_erro(dup)
+    assert amb.bus.publicadas == []
+
+    # Mesmo nome em categoria diferente -> 201
+    r2 = cadastrar(amb, {**base, "categoria": "OUTROS"})
+    assert r2.status_code == 201
+    pid2 = r2.json()["produto_id"]
+
+    # PUT mantendo o próprio (categoria, nome) -> 200; PUT colidindo com outro produto -> 409
+    assert amb.cliente.put(f"{URL}/{pid1}", json={**base, "nome": "Arroz  branco", "unidade": "TON"}, headers=auth()).status_code == 200
+    colisao = amb.cliente.put(f"{URL}/{pid2}", json=base, headers=auth())
+    assert colisao.status_code == 409 and colisao.json()["codigo"] == "PRODUTO_DUPLICADO"
+
+    # Após excluir, o nome volta a ficar disponível na categoria
+    assert amb.cliente.delete(f"{URL}/{pid1}", headers=auth()).status_code == 204
+    assert cadastrar(amb, base).status_code == 201

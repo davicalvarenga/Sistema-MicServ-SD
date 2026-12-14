@@ -47,6 +47,7 @@ class EventBus(Protocol):
 
 class ProdutoRepositorio(Protocol):
     def inserir(self, produto: dict) -> None: ...
+    def existe_duplicado(self, categoria: str, nome: str, ignorar_produto_id: str | None = None) -> bool: ...
     def obter(self, produto_id: str) -> dict | None: ...
     def listar(self, categoria: str | None, offset: int, limite: int) -> tuple[list[dict], int]: ...
     def marcar_movimentado(self, produto_id: str) -> bool: ...
@@ -143,6 +144,15 @@ def create_app(event_bus: EventBus, clock: Clock, repositorio: ProdutoRepositori
     def publicar(topico: str, chave: str, correlacao: str, payload: dict) -> None:
         event_bus.publish(topico, chave, envelope(topico, NOME_SERVICO, chave, correlacao, clock, payload))
 
+    def _garantir_sem_duplicidade(categoria: str, nome: str, ignorar_produto_id: str | None = None) -> None:
+        """Impede dois produtos ativos com o mesmo nome na mesma categoria."""
+        if repositorio.existe_duplicado(categoria, nome, ignorar_produto_id):
+            raise ErroApi(
+                409,
+                "PRODUTO_DUPLICADO",
+                f"Já existe um produto cadastrado com o nome '{nome}' na categoria {categoria}.",
+            )
+
     @app.post("/api/v1/produtos", status_code=201)
     async def cadastrar_produto(request: Request):
         claims = autenticar(request, chaves_publicas, clock, emissor, audiencia)
@@ -160,7 +170,10 @@ def create_app(event_bus: EventBus, clock: Clock, repositorio: ProdutoRepositori
             "com_movimentacao": False,
         }
         try:
+            _garantir_sem_duplicidade(dados["categoria"], dados["nome"])
             repositorio.inserir(dict(produto))
+        except ErroApi:
+            raise
         except Exception:
             logger.exception("falha ao gravar produto", extra={"correlationId": correlation_id(request)})
             raise ErroApi(500, "ERRO_INTERNO", "Não foi possível gravar o produto.")
@@ -206,7 +219,10 @@ def create_app(event_bus: EventBus, clock: Clock, repositorio: ProdutoRepositori
         momento = instante(agora)
         novo = {**atual, **dados, "atualizado_em": momento}
         try:
+            _garantir_sem_duplicidade(dados["categoria"], dados["nome"], ignorar_produto_id=produto_id)
             alterado = repositorio.atualizar_se_sem_movimentacao(dict(novo))
+        except ErroApi:
+            raise
         except Exception:
             logger.exception("falha ao alterar produto", extra={"correlationId": correlation_id(request)})
             raise ErroApi(500, "ERRO_INTERNO", "Não foi possível alterar o produto.")
