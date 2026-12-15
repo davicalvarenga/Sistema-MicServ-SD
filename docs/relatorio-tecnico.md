@@ -3,8 +3,8 @@
 **Grupo:** Fornecimento e Produtos
 **Sistema:** Portal B2B Distribuído (disciplina de Sistemas Distribuídos)
 **Integrantes:** Daniel Carvalho Coutinho, Davi Coelho de Alvarenga, Gabriel Vicentte dos Santos Ferreira, Rafael de Castro Noleto
-**Versão:** 0.23 (esboço)
-**Data:** 09/12/2026
+**Versão:** 0.24
+**Data:** 15/12/2026
 
 > **Mudança de 04/12/2026:** os dois serviços passaram a usar as tabelas do schema `public` do grupo de Banco de Dados (repositório `zzMaverick/BDSD`). Onde este relatório fala dos schemas `produtos` e `fornecimentos`, das tabelas `reserva`, `produto_referencia` e `outbox` ou de quantidades decimais, vale a ADR-026, que descreve o modelo atual e o que mudou.
 
@@ -382,7 +382,9 @@ As linhas abaixo são o registro de 11/11/2026, com os schemas próprios e o out
 | Integração no kit com Docker (duas instâncias de cada serviço, PostgreSQL e Redpanda do kit) | `servicos/integracao-kit/teste_fumaca.py`, manual Em 11/11/2026, 13 de 13 verificações; em 12/11/2026, 14 de 14 (inclui o 403 do token sem empresa) em três de quatro rodadas, com uma falha intermitente não reproduzida na chegada do `produto_cadastrado` ao Fornecimentos logo após a subida. Verificações: prontidão, token HS256 recusado, cadastro numa instância e consulta na outra, `produto_cadastrado` chegando ao Fornecimentos pelo Redpanda, reserva e liberação por `pedido_criado` e `pedido_atualizado` e eventos lidos no Redpanda |
 | Queda do Redpanda | Manual, passo 7 do README de `integracao-kit` | Cadastro 201 e prontidão 503 com o Redpanda fora; evento pendente no outbox, publicado de 6 a 25 segundos depois da volta; consumidor reconectado sozinho |
 
-A verificação automática no GitHub (`.github/workflows/testes.yml`) roda as duas suítes, com PostgreSQL 17.6 de serviço e o SQL do BDSD fixado no commit `ecb46be`, a cada mudança em `servicos/` ou `docs/banco/`. Para rodar localmente: `pip install -r requirements-dev.txt` e `python -m pytest` na pasta do serviço; os testes de integração exigem `PG_ADMIN_DSN` e `BDSD_DIR` (cópia do `zzMaverick/BDSD`).
+A verificação automática no GitHub (`.github/workflows/testes.yml`, `deploy-produtos.yml` e `deploy-fornecimentos.yml`) roda as duas suítes, com PostgreSQL 17.6 de serviço e o SQL do BDSD fixado no commit `6a12674` (migrations 001 a 026), a cada mudança em `servicos/` ou `docs/banco/`. Para rodar localmente: `pip install -r requirements-dev.txt` e `python -m pytest` na pasta do serviço; os testes de integração exigem `PG_ADMIN_DSN` e `BDSD_DIR` (cópia do `zzMaverick/BDSD`).
+
+**Situação em 15/12/2026 (`6efcd5a`):** além das execuções de `14/12` registradas na matriz de rastreabilidade (`docs/matriz/`: 78 testes no Produtos, 130 no Fornecimentos, `18/18` e `20/20` no E2E em `https://portal-b2b.printf-pedro.com.br` e `6/6` no Mercado F-27), a validação de unicidade por categoria e nome (`409 PRODUTO_DUPLICADO`) e o catálogo de erros amigáveis (`app/erros.py`) passaram no CI e foram implantados na AWS.
 
 | Critério | Teste que o cobre | Resultado |
 |---|---|---|
@@ -697,19 +699,19 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
 
 ## 13. Limitações conhecidas, riscos e itens não implementados
 
-> Atualizado em 09/12/2026.
+> Atualizado em 15/12/2026 (`6efcd5a`).
 
 | Item | Motivo | Impacto |
 |---|---|---|
-| Risco de sobrescrita ou ausência de DDL no RDS (DR-BD-002 / issue #8) | Na issue #8 do kit, a Infraestrutura criou os 4 tópicos novos no Redpanda, mas deixou a aplicação de `docs/banco/01-proposta-ddl-produtos-fornecimentos.sql` no RDS sob responsabilidade do grupo de Banco de Dados. Além disso, a Infraestrutura avisou que vai aplicar o `01_estrutura.sql` do `zzMaverick/BDSD` no RDS | Se o `01_estrutura.sql` substituir o `01-init.sql` (apagando roles/schemas) ou se o nosso DDL não for executado no RDS, os serviços na AWS falham ao gravar ou consultar `quantidade_reservada`, `origem_uf`, `peso_unitario_kg`, `movimentado`, `produto_referencia`, `reserva` e `outbox`. Mitigação: ordem coordenada (`01-init.sql` → `01_estrutura.sql` uma vez → nosso DDL como `portal_ddl`), já validada no PostgreSQL 16.2 (ADR-024) |
-| Limpeza da tabela `outbox` | Não implementada: os eventos publicados ficam na tabela | A tabela cresce com o uso. Uma limpeza periódica dos eventos publicados há mais de 7 dias (retenção dos tópicos no kit) fica para depois |
-| Teste no kit fora do CI | Exige Docker com o kit completo; o CI do GitHub roda só os testes com PostgreSQL | O teste de fumaça e o de queda do Redpanda precisam ser repetidos à mão (`servicos/integracao-kit/`) a cada mudança relevante |
-| Kit ainda com defeitos locais (K12 a K15) | Correções dependem da Infraestrutura | Sem o contorno de teste local, o banco do kit não sobe localmente (na AWS, o RDS funciona sem réplica síncrona local) |
-| Revogação do token só na expiração | A validação é local (ADR-012) e os serviços não consomem `tenant_bloqueado` e `usuario_bloqueado` | Depois de logout ou bloqueio da empresa, o token continua aceito por até 15 minutos. Risco aceito em 18/11/2026 (issue #34). Os tópicos existem no kit desde o commit `90085b3` (23/11/2026); consumir os eventos de bloqueio depende de decisão do grupo |
-| Oferta criada durante a exclusão do produto | Os dois serviços são separados; a exclusão e o fornecimento podem acontecer no mesmo segundo | Em uma janela de cerca de 1 segundo, a oferta pode ficar sem produto no catálogo. O caso é raro, porque a exclusão só vale para produto cadastrado errado e sem movimentação |
-| Oferta encerrada com reserva | O encerramento zera só o disponível; um pedido cancelado depois devolve a quantidade | A oferta volta a aparecer na vitrine com a quantidade devolvida; o fornecedor pode encerrar de novo (Q-17 da ESP-FRN-001) |
-| Empresa gravada pelo consumo de `empresa_cadastrada` (desde 08/12/2026) | O Identity deixou de gravar em `public.empresa` (Identity-Service#40, BDSD#27), e a oferta tem chave estrangeira para ela. O `fornecimentos-service` grava a empresa ao consumir o evento | Contorno até existir o evento definitivo do Identity (EV-06). A empresa entra com e-mail `<tenantId>@identity.invalid` e `senha_hash` `!IDENTITY_MANAGED!`, porque a tabela exige os dois e o login é do Identity. Só a criação é tratada: suspensão e mudança de cadastro não atualizam `public.empresa`. Empresas cujo evento saiu do tópico (retenção de 7 dias) dependem da carga 016 do BDSD |
-| Falha ao publicar depois do commit no banco | O consumidor grava e registra o evento numa transação e publica depois (não há outbox, ADR-026) | Se o Kafka recusar a publicação, o evento seguinte não sai, mas o consumidor continua (correção de 09/12/2026; antes ele parava em silêncio) |
+| Limpeza da tabela `outbox` (histórico) | A tabela `outbox` existia apenas na proposta local (`01-proposta-ddl`); no RDS (`zzMaverick/BDSD`), os dois serviços publicam diretamente após o commit (ADR-026) | Não se aplica no RDS atual; registrado apenas no histórico da proposta anterior |
+| Teste no kit fora do CI | Exige Docker com o kit completo; o CI do GitHub roda as suítes unitárias, de conformidade e de PostgreSQL 17.6 com as migrations do `BDSD` | O teste de fumaça e o de queda do Redpanda precisam ser repetidos à mão (`servicos/integracao-kit/`) quando houver mudança de topologia/infra |
+| Kit ainda com defeitos locais (K12 a K15) | Correções dependem da Infraestrutura (issue #12) | Sem o contorno de teste local (`docker-compose.teste-local.yml`), o ambiente local do kit requer ajustes manuais; na AWS o RDS e os 3 brokers Redpanda funcionam normalmente |
+| Revogação do token só na expiração (`D-05` no QA) | A validação é local via JWKS (ADR-012) e os serviços não consomem `tenant_bloqueado`, `usuario_bloqueado` nem `sessao_comprometida` | Depois de logout ou bloqueio da empresa, o token segue aceito por até 15 minutos até expirar. Risco aceito/documentado em 18/11/2026 (issue #34) |
+| Oferta criada durante a exclusão do produto | Os dois serviços são separados; a exclusão e o fornecimento podem acontecer no mesmo segundo (`Q-14`) | Em uma janela de cerca de 1 segundo, a oferta pode ficar sem produto no catálogo. Caso raro, pois a exclusão só vale para produto sem movimentação |
+| Oferta encerrada com reserva | O encerramento zera só o disponível; um pedido cancelado depois devolve a quantidade | A oferta volta a aparecer na vitrine com a quantidade devolvida; o fornecedor pode encerrar de novo (`Q-17` da ESP-FRN-001) |
+| Empresa gravada pelo consumo de `empresa_cadastrada` (issue `#72`) | O Identity deixou de gravar em `public.empresa` (`Identity-Service#40`, `BDSD#27`), e o `fornecimentos-service` grava a empresa ao consumir `empresa_cadastrada` | Empresas criadas antes da retenção de 7 dias do tópico dependem da carga `016` do BDSD. O tópico `empresa_atualizada` (`EV-06`) ainda não é consumido: suspensão e troca de dados não atualizam `public.empresa` |
+| Falha ao publicar depois do commit no banco | O consumidor grava e registra o evento numa transação e publica depois (sem tabela `outbox`, ADR-026) | Na API HTTP devolve `500` com o registro já persistido; no consumidor Kafka registra o erro no log e segue ativo sem derrubar o serviço |
+| Unicidade estendida por categoria+nome em Python | O `produtos-service` impede duplicidade por `(categoria, nome)` normalizado em Python e trata `UniqueViolation` da migration `026` do BDSD (`uq_produto_nome_normalizado`, por categoria, nome e unidade) | Em dois `POST` no mesmo milissegundo com unidades diferentes na mesma categoria, o banco não trava se não houver índice único sem `unidade`; em unidades iguais o banco trava e a API devolve `409 PRODUTO_DUPLICADO` |
 
 ---
 
@@ -730,8 +732,11 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
 
 - Documento de Requisitos do grupo: [documento-de-requisitos.md](documento-de-requisitos.md)
 - Diagrama "Arquitetura do Portal B2B Distribuído", elaborado pelo professor
-- Kit de integração do grupo de Infraestrutura: https://github.com/Printf-PedroCardoso/portal-b2b-kit-infra (commit `630515c`; guia de observabilidade `docs/GUIA-OBSERVABILIDADE-GRUPOS.md` e issue #8 em 30/11/2026)
-- Repositório do grupo de Banco de Dados (DR-BD-002 v1.0): https://github.com/zzMaverick/BDSD (commit `c07e0e3`, issue #1 do QA sobre CA-050)
+- Kit de integração do grupo de Infraestrutura: https://github.com/Printf-PedroCardoso/portal-b2b-kit-infra (acompanhado até commit `0faafb9`; guia de observabilidade `docs/GUIA-OBSERVABILIDADE-GRUPOS.md`)
+- Repositório do grupo de Banco de Dados (DR-BD-002): https://github.com/zzMaverick/BDSD (acompanhado até commit `6a12674`, migrations 001 a 026)
+- Repositório do grupo de Logística e Transporte (ESP-LOG-001 v1.16): https://github.com/ArrozbR/portal-b2b-logistica-transporte (commit `326d31e`)
+- Repositório do grupo de UX/UI (Portal B2B): https://github.com/HugoParzival007/portal-b2b-UI-UX (commit `7b9b349`)
+- Repositório do grupo de Autenticação (Identity-Service): https://github.com/Matheus-Allvz/Identity-Service (commit `26f2fe5`)
 - Repositório do grupo de Mercado, Negociação/Leilão e Pedidos (ESP-PED-001 v2.1): https://github.com/brunnoalexcson/portal-b2b-mercado-negociacao-pedidos (commit `8091833`)
 - NYGARD, Michael. Documenting Architecture Decisions, 2011: https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions
 - Apache Kafka, documentação oficial: https://kafka.apache.org/documentation/
@@ -769,12 +774,13 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
 | 0.15 | 30/11/2026 | Novos ADR-024 (convivência validada com o DR-BD-002 do grupo de Banco de Dados e risco operacional no RDS) e ADR-025 (observabilidade AWS: logs JSON por requisição, `/metrics` Prometheus com histograma por rota e OpenTelemetry/X-Ray com `traceparent` no Kafka e outbox). Seções 3.3, 10, 13 e 15 atualizadas |
 | 0.16 | 01/12/2026 | ADR-024 revisada com a decisão do professor sobre o banco da AWS e a migração `02-migracao-produtos-fornecimentos.sql` |
 | 0.17 | 01/12/2026 | ADR-024: revisão com o RDS zerado, o pipeline de migrações do BDSD e a versão 1.1 da migração |
-| 0.23 | 09/12/2026 | Seção 13: consumo de `empresa_cadastrada` grava a empresa em `public.empresa` (contorno e limitações) e o consumidor Kafka não para mais quando uma publicação falha |
-| 0.22 | 08/12/2026 | Seção 11 com os resultados de 07/12/2026 sobre o banco do grupo de BD |
-| 0.21 | 07/12/2026 | ADR-026: `origem` opcional no cadastro da oferta, gravada como endereço principal da empresa quando ela não tem cidade e UF |
-| 0.20 | 07/12/2026 | ADR-026: migração 013 do BDSD aplicada (leitura das ofertas pelo `svc_produtos`), CI no BDSD `0c58e32` e escolha do endereço principal com cidade e UF |
-| 0.19 | 07/12/2026 | ADR-026 revisada: oferta em `fornecimentos.oferta`, eventos processados em `fornecimentos.processed_events` e peso em `produtos.produto_detalhe` (migrações 008 e 012 do BDSD) |
 | 0.18 | 04/12/2026 | Nova ADR-026 (adaptação às tabelas do `public` do grupo de Banco de Dados), que substitui a ADR-024. Notas nas seções 8 e 9 |
+| 0.19 | 07/12/2026 | ADR-026 revisada: oferta em `fornecimentos.oferta`, eventos processados em `fornecimentos.processed_events` e peso em `produtos.produto_detalhe` (migrações 008 e 012 do BDSD) |
+| 0.20 | 07/12/2026 | ADR-026: migração 013 do BDSD aplicada (leitura das ofertas pelo `svc_produtos`), CI no BDSD `0c58e32` e escolha do endereço principal com cidade e UF |
+| 0.21 | 07/12/2026 | ADR-026: `origem` opcional no cadastro da oferta, gravada como endereço principal da empresa quando ela não tem cidade e UF |
+| 0.22 | 08/12/2026 | Seção 11 com os resultados de 07/12/2026 sobre o banco do grupo de BD |
+| 0.23 | 09/12/2026 | Seção 13: consumo de `empresa_cadastrada` grava a empresa em `public.empresa` (contorno e limitações) e o consumidor Kafka não para mais quando uma publicação falha |
+| 0.24 | 15/12/2026 | Alinhamento final: compatibilidade com RLS (`021`, PR #73), matriz de rastreabilidade (`docs/matriz/`, PR #76), trava `(categoria, nome)` com `409 PRODUTO_DUPLICADO` alinhada à `026` do BDSD, tratamento amigável de erros em `app/erros.py`, workflows no BDSD `6a12674` e referências atualizadas dos repositórios parceiros |
 | 0.4 | 10/11/2026 | ADR-012 passa a RS256 com JWKS, conforme o grupo de Autenticação (issues #2 e #13). Seção 7 atualizada |
 | 0.3 | 26/10/2026 | Ligação com o Contrato de Eventos e com a proposta de DDL testada. Verificação do ADR-006 por teste de concorrência |
 | 0.2 | 26/10/2026 | Incorporação do kit de infraestrutura: stack, portas, schemas, tópicos, chaves, envelope, padrão de API e segurança. Nova seção 3.4 com a análise do kit (11 pontos, um verificado por teste). ADR-002, 003, 007, 008, 009, 011, 012, 015, 017 e 019 passam a Aceita. Novos ADR-020, 021 e 022 |

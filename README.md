@@ -16,7 +16,7 @@ Microsserviços de **Produtos** e **Fornecimentos** do Portal B2B Distribuído, 
 | `produtos-service` | 8102 | `public.produto`, `public.categoria_produto` e `produtos.produto_detalhe` (peso) | Cadastro de produtos, categoria, unidade, tipo de transporte e peso |
 | `fornecimentos-service` | 8103 | `fornecimentos.oferta`, `fornecimentos.processed_events` e `public.endereco` (origem) | Ofertas do fornecedor: preço, quantidade, origem e controle de estoque |
 
-O banco é o do grupo de Banco de Dados ([`zzMaverick/BDSD`](https://github.com/zzMaverick/BDSD), baseline e migrations 001 a 016). Quando um pedido é criado, a quantidade é reservada, descontando direto da quantidade disponível. Se o pedido for cancelado, ela volta. Se a venda for concluída, a reserva vira baixa.
+O banco é o do grupo de Banco de Dados ([`zzMaverick/BDSD`](https://github.com/zzMaverick/BDSD), baseline e migrations 001 a 026). Quando um pedido é criado, a quantidade é reservada, descontando direto da quantidade disponível. Se o pedido for cancelado, ela volta. Se a venda for concluída, a reserva vira baixa.
 
 O grupo se integra por eventos com os serviços de outros grupos da turma:
 
@@ -50,7 +50,10 @@ Os tópicos e o envelope dos eventos seguem o catálogo do kit de integração. 
 | Documento | Conteúdo |
 |---|---|
 | [Documento de Requisitos](docs/documento-de-requisitos.md) | Requisitos funcionais e não funcionais, regras de negócio, casos de uso e critérios de aceitação. Referência do Grupo de Teste (QA). Versão 0.20 |
-| [Relatório Técnico](docs/relatorio-tecnico.md) | Arquitetura, implementação, análise do kit de infraestrutura e registro de cada decisão técnica com a sua justificativa. Versão 0.23 |
+| [Relatório Técnico](docs/relatorio-tecnico.md) | Arquitetura, implementação, análise do kit de infraestrutura e registro de cada decisão técnica com a sua justificativa. Versão 0.24 |
+| [Apresentação do Grupo](docs/apresentacao-fornecimento-produtos.md) | Resumo executivo para apresentação (escopo, decisões, arquitetura, limitações e evidências em produção). Disponível também em [PDF](docs/apresentacao-fornecimento-produtos.pdf) |
+| [Matriz de Rastreabilidade](docs/matriz/README.md) | Ligação entre requisitos/CAs das especificações, casos de teste e logs de evidência (`matriz-de-rastreabilidade.csv` e `evidencias/`) |
+| [Erros Amigáveis](docs/erros-amigaveis.md) | Catálogo dos 22 códigos RFC 7807 (`app/erros.py`) e referência para o front-end ([`erros-ui-ux.js`](servicos/integracao-kit/erros-ui-ux.js)) |
 | [Contrato de Eventos](docs/contrato-eventos.md) | Conteúdo de cada evento publicado e consumido, com [JSON Schemas](docs/contratos/schemas/) e [exemplos](docs/contratos/exemplos/) |
 | [ESP-PRD-001: Produtos](docs/especificacoes/ESP-PRD-001_Produtos.md) e [ESP-FRN-001: Fornecimentos](docs/especificacoes/ESP-FRN-001_Fornecimentos.md) | Especificações de cada serviço no modelo ERS-LLM do Grupo de Teste, para validação do QA e geração de código com LLM |
 | [Banco](docs/banco/README.md) | Como os serviços usam o banco do grupo de Banco de Dados e os scripts que entregamos a eles (as sugestões 03 e 04 viraram as migrations 013 e 016 do BDSD) |
@@ -59,21 +62,19 @@ Os tópicos e o envelope dos eventos seguem o catálogo do kit de integração. 
 
 ## Situação atual
 
-Situação em 10/12/2026 (baseada no [Status Report 03](docs/status-reports/status-report-03.md) de 07/12 e nas atualizações posteriores):
+Situação em 15/12/2026 (commit `6efcd5a`, após a entrega dos PRs `#73`, `#75`, `#76` e das correções de unicidade e erros amigáveis):
 
-- Os dois serviços estão no ambiente de integração da AWS (`https://portal-b2b.printf-pedro.com.br/api/v1/produtos` e `.../api/v1/fornecimentos`), com deploy automático: testes, varredura do Trivy e atualização de um servidor por vez.
-- Testes automatizados sobre o mesmo SQL do banco da AWS: 78 no `produtos-service` e 130 no `fornecimentos-service` (09/12/2026). Teste de ponta a ponta local com duas instâncias de cada serviço: 26 de 26 verificações.
-- Validação E2E na AWS em 10/12/2026 ([`teste_e2e_aws.py`](servicos/integracao-kit/teste_e2e_aws.py), após o PR #73 para compatibilidade com a RLS da migration 021 do BDSD): **21 de 21 verificações aprovadas** com contas reais do Identity-Service (`SUPPLIER`, `BUYER` e `CARRIER`).
-- Na AWS, a oferta depende de a empresa estar em `public.empresa`. Desde 08/12/2026, o `fornecimentos-service` grava a empresa ao consumir `empresa_cadastrada` do Identity-Service, que deixou de gravar nessa tabela (Identity-Service#40, BDSD#27).
+- Os dois serviços estão no ambiente de integração da AWS (`https://portal-b2b.printf-pedro.com.br/api/v1/produtos` e `.../api/v1/fornecimentos`), com deploy automático no GitHub Actions: testes com PostgreSQL 17.6 (`zzMaverick/BDSD`, commit `6a12674`, migrations 001 a 026), varredura do Trivy e rolling update entre `app1` e `app2`.
+- Testes automatizados e evidências versionadas em [`docs/matriz/`](docs/matriz/README.md): **78/78** no `produtos-service` e **130/130** no `fornecimentos-service` em `398ecf3`; teste local no kit com duas instâncias de cada serviço: **26/26** verificações; validação E2E na AWS (`14/12`, [`teste_e2e_aws.py`](servicos/integracao-kit/teste_e2e_aws.py)): **18/18** com vendedor/comprador e **20/20** com transportador, além de **6/6** produtos retornando `200` na consulta integrada ao Mercado (`F-27`).
+- **Unicidade de produtos e tratamento de erros (`6efcd5a`):** o `produtos-service` bloqueia cadastro/edição com mesmo nome normalizado na mesma categoria (`409 PRODUTO_DUPLICADO`), compatível com a migration `026` do `BDSD`, e os dois serviços centralizam mensagens amigáveis RFC 7807 em `app/erros.py` com tradução de exceções do PostgreSQL em `adaptadores/postgres.py`.
+- **Integrações externas:** o portal `portal-b2b-UI-UX` (`7b9b349`) já integra Produtos, Fornecimentos e Demandas abertas e corrigiu a troca de escopo no Mercado; a Logística (`326d31e`) liberou filtro e retorno de `produto_id` em `/entregas` (`issue #9`); e o `fornecimentos-service` grava empresas via `empresa_cadastrada` (`Identity-Service#40`, `BDSD#27`).
 
-Issues ainda abertas:
+Issues ainda abertas no repositório:
 
 | Issue | Assunto |
 |---|---|
 | [#12](https://github.com/davicalvarenga/Sistema-MicServ-SD/issues/12) | Kit de infraestrutura (falta o K15) |
-| [#22](https://github.com/davicalvarenga/Sistema-MicServ-SD/issues/22) | Protótipo do UX/UI diverge da API (aberta [`portal-b2b-UI-UX#30`](https://github.com/HugoParzival007/portal-b2b-UI-UX/issues/30) para integrar o portal) |
-| [#69](https://github.com/davicalvarenga/Sistema-MicServ-SD/issues/69) | Troca da senha temporária do usuário de teste no Identity (senha já alterada e validada na AWS em 10/12; aguardando fechamento) |
-| [#72](https://github.com/davicalvarenga/Sistema-MicServ-SD/issues/72) | Aviso do Identity-Service sobre `empresa_atualizada` (EV-06, ainda desligado na AWS) |
+| [#72](https://github.com/davicalvarenga/Sistema-MicServ-SD/issues/72) | Aviso do Identity-Service sobre `empresa_atualizada` (EV-06, atualização/suspensão de empresa) |
 
 ## Tecnologias
 
@@ -112,14 +113,22 @@ Para rodar os nossos serviços e os testes, veja [`servicos/README.md`](servicos
 ```
 .
 ├── README.md
-├── .github/workflows/testes.yml
+├── .github/workflows/
+│   ├── testes.yml
+│   ├── deploy-produtos.yml
+│   └── deploy-fornecimentos.yml
 ├── servicos/
 │   ├── produtos-service/
-│   └── fornecimentos-service/
+│   ├── fornecimentos-service/
+│   └── integracao-kit/
+│       └── erros-ui-ux.js
 ├── docs/
+│   ├── apresentacao-fornecimento-produtos.md
+│   ├── apresentacao-fornecimento-produtos.pdf
 │   ├── documento-de-requisitos.md
 │   ├── relatorio-tecnico.md
 │   ├── contrato-eventos.md
+│   ├── erros-amigaveis.md
 │   ├── especificacoes/
 │   │   ├── ESP-PRD-001_Produtos.md
 │   │   └── ESP-FRN-001_Fornecimentos.md
@@ -129,6 +138,10 @@ Para rodar os nossos serviços e os testes, veja [`servicos/README.md`](servicos
 │   ├── banco/
 │   │   ├── README.md
 │   │   └── 01 a 04 (scripts entregues ao grupo de Banco de Dados)
+│   ├── matriz/
+│   │   ├── README.md
+│   │   ├── matriz-de-rastreabilidade.csv
+│   │   └── evidencias/
 │   ├── status-reports/
 │   ├── AGENTE-VALIDACAO.md
 │   └── analise-requisitos/

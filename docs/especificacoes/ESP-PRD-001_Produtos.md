@@ -4,6 +4,7 @@
 > - `nome` tem de 2 a 150 caracteres (`VARCHAR(150)` em `public.produto`).
 > - `cadastrado_por_empresa_id`, `cadastrado_por_usuario_id`, `cadastrado_em` e `atualizado_em` continuam aceitos e saem nos eventos, mas não ficam guardados: voltam `null` na consulta e na listagem. A listagem ordena por nome.
 > - **Versão 2.8 (07/12/2026):** `peso_unitario_kg` volta a ser guardado, em `produtos.produto_detalhe` (migração 012 do BDSD); a alteração substitui o peso e, sem peso, apaga a linha. Sem essa migração no banco, o peso volta `null`.
+> - **Versão 2.9 (15/12/2026):** cadastro (`API-04`) e alteração (`API-07`) passam a recusar produto duplicado na mesma categoria (`409 PRODUTO_DUPLICADO`, comparando `nome` normalizado em caixa baixa e espaços colapsados; no `BDSD`, a migração 026 também criou índice único por categoria, nome e unidade e coluna opcional `sku`). Erros padronizados com mensagens amigáveis centralizadas em `app/erros.py`.
 > - "Com movimentação" passa a ser calculado: produto referenciado em `fornecimento`, `demanda`, `pedido` ou `processo_negociacao`, e em `fornecimentos.oferta` quando o banco der leitura dessa tabela ao `svc_produtos`. Produto com oferta não pode ser excluído (409). O `fornecimento_criado` continua consumido, mas não grava nada.
 > - Sem outbox: os eventos vão direto ao Kafka depois do commit.
 
@@ -192,10 +193,10 @@ Toda resposta, de sucesso ou de erro, inclui o cabeçalho `X-Correlation-Id` com
 | API-01 | GET | `/health` | público | 200 | — |
 | API-02 | GET | `/health/ready` | público | 200 | 503 `DEPENDENCIA_INDISPONIVEL` |
 | API-03 | GET | `/metrics` | público | 200 | — |
-| API-04 | POST | `/api/v1/produtos` | `SUPPLIER`, `BUYER`, `TENANT_ADMIN` | 201 | 401 `TOKEN_AUSENTE` → 401 `TOKEN_INVALIDO` ou 503 `DEPENDENCIA_INDISPONIVEL` → 401 `TOKEN_EXPIRADO` → 403 `CONTEXTO_NAO_SELECIONADO` ou `CONTEXTO_DE_GRUPO_NAO_PERMITIDO` → 403 `PERFIL_NAO_PERMITIDO` → 422 `DADOS_INVALIDOS` → 500 `ERRO_INTERNO` |
+| API-04 | POST | `/api/v1/produtos` | `SUPPLIER`, `BUYER`, `TENANT_ADMIN` | 201 | 401 `TOKEN_AUSENTE` → 401 `TOKEN_INVALIDO` ou 503 `DEPENDENCIA_INDISPONIVEL` → 401 `TOKEN_EXPIRADO` → 403 `CONTEXTO_NAO_SELECIONADO` ou `CONTEXTO_DE_GRUPO_NAO_PERMITIDO` → 403 `PERFIL_NAO_PERMITIDO` → 422 `DADOS_INVALIDOS` → 409 `PRODUTO_DUPLICADO` → 503 `CADASTRO_INDISPONIVEL` / `DEPENDENCIA_INDISPONIVEL` → 500 `ERRO_INTERNO` |
 | API-05 | GET | `/api/v1/produtos/{produto_id}` | todos | 200 | 401, 503 e 403 `CONTEXTO_NAO_SELECIONADO` (como API-04) → 404 `PRODUTO_NAO_ENCONTRADO` |
 | API-06 | GET | `/api/v1/produtos` | todos | 200 | 401, 503 e 403 `CONTEXTO_NAO_SELECIONADO` (como API-04) → 422 `PAGINACAO_INVALIDA` |
-| API-07 | PUT | `/api/v1/produtos/{produto_id}` | `SUPPLIER`, `BUYER`, `TENANT_ADMIN` | 200 | 401, 503 e 403 `CONTEXTO_NAO_SELECIONADO` ou `CONTEXTO_DE_GRUPO_NAO_PERMITIDO` (como API-04) → 403 `PERFIL_NAO_PERMITIDO` → 422 `DADOS_INVALIDOS` → 404 `PRODUTO_NAO_ENCONTRADO` → 409 `PRODUTO_COM_MOVIMENTACAO` → 500 `ERRO_INTERNO` |
+| API-07 | PUT | `/api/v1/produtos/{produto_id}` | `SUPPLIER`, `BUYER`, `TENANT_ADMIN` | 200 | 401, 503 e 403 `CONTEXTO_NAO_SELECIONADO` ou `CONTEXTO_DE_GRUPO_NAO_PERMITIDO` (como API-04) → 403 `PERFIL_NAO_PERMITIDO` → 422 `DADOS_INVALIDOS` → 404 `PRODUTO_NAO_ENCONTRADO` → 409 `PRODUTO_COM_MOVIMENTACAO` → 409 `PRODUTO_DUPLICADO` → 503 `CADASTRO_INDISPONIVEL` / `DEPENDENCIA_INDISPONIVEL` → 500 `ERRO_INTERNO` |
 | API-08 | DELETE | `/api/v1/produtos/{produto_id}` | `SUPPLIER`, `BUYER`, `TENANT_ADMIN` | 204 | 401, 503 e 403 `CONTEXTO_NAO_SELECIONADO` ou `CONTEXTO_DE_GRUPO_NAO_PERMITIDO` (como API-04) → 403 `PERFIL_NAO_PERMITIDO` → 404 `PRODUTO_NAO_ENCONTRADO` → 409 `PRODUTO_COM_MOVIMENTACAO` → 500 `ERRO_INTERNO` |
 
 #### API-01 — Saúde
@@ -756,11 +757,13 @@ Formato único de erro (RFC 7807, exigido pelo kit de infraestrutura; a RFC 9457
 | PRODUTO_NAO_ENCONTRADO | 404 | Produto Não Encontrado | RN-05. |
 | ROTA_NAO_ENCONTRADA | 404 | Rota Não Encontrada | Rota inexistente. |
 | PRODUTO_COM_MOVIMENTACAO | 409 | Produto com Movimentação | RN-11. |
+| PRODUTO_DUPLICADO | 409 | Produto Duplicado | Produto ativo com o mesmo nome normalizado na mesma categoria (API-04, API-07) ou violação de unicidade no banco. |
 | METODO_NAO_PERMITIDO | 405 | Método Não Permitido | Método não aceito pela rota. |
-| DADOS_INVALIDOS | 422 | Dados Inválidos | RN-02, RN-08, RN-09. |
+| DADOS_INVALIDOS | 422 | Dados Inválidos | RN-02, RN-08, RN-09 ou limite de campo no banco. |
 | PAGINACAO_INVALIDA | 422 | Paginação Inválida | RN-06. |
-| ERRO_INTERNO | 500 | Erro Interno | Exceção não prevista, inclusive do repositório. O `detail` não expõe a mensagem da exceção. |
-| DEPENDENCIA_INDISPONIVEL | 503 | Dependência Indisponível | API-02 com dependência indisponível; §7.1, item 2 (serviço de chaves indisponível). |
+| ERRO_INTERNO | 500 | Erro Interno | Exceção não prevista. O `detail` não expõe detalhes internos da exceção. |
+| CADASTRO_INDISPONIVEL | 503 | Cadastro Indisponível | Estrutura ou permissão de banco ausente. |
+| DEPENDENCIA_INDISPONIVEL | 503 | Dependência Indisponível | API-02 com dependência indisponível; §7.1, item 2 (serviço de chaves indisponível) ou banco fora do ar. |
 
 Respostas fora do catálogo: nenhuma. Rota inexistente e método não permitido também usam este formato. A documentação automática do framework (`/docs`, `/openapi.json`) permanece habilitada e não faz parte da avaliação.
 
@@ -906,7 +909,8 @@ Exceções justificadas à regra de um cenário de erro por RF: nenhuma. Atribut
 | 2.3 | 2026-11-25 | Grupo de Fornecimento e Produtos | Consumidores de cada evento na seção 2.2 e no diagrama: o Mercado consome `produto_cadastrado` e `produto_atualizado`, e não o `produto_excluido` (issue #44, ESP-MRC-001 DG-47). Sem mudança de regra, API ou evento. |
 | 2.4 | 2026-11-26 | Grupo de Fornecimento e Produtos | Instante de evento com milissegundos (glossário, §7.4; CA-12, CA-33, CA-34 e exemplo ajustados). Motivo: o Mercado e o Fornecimentos descartam um evento de produto com o mesmo instante do anterior, o que acontecia com duas mudanças no mesmo segundo (teste no kit com o `mercado-service`, 26/11/2026). Mudança compatível: o schema já aceitava frações. |
 | 2.5 | 2026-11-26 | Grupo de Fornecimento e Produtos | Respostas do professor (26/11/2026): qualquer empresa altera ou exclui produto sem movimentação (RN-10; código `PRODUTO_DE_OUTRA_EMPRESA` removido; CA-36 ajustado); `TENANT_ADMIN` cadastra, altera e exclui (RN-01, API-04, API-07, API-08; CA-03 ajustado); CA-41 novo; Q-04 e Q-12 respondidas. **Mudança de comportamento:** respostas que eram 403 passam a 200, 201 ou 204. |
-| 2.6 | 2026-11-30 | Grupo de Fornecimento e Produtos | Observabilidade AWS (`docs/GUIA-OBSERVABILIDADE-GRUPOS.md` do kit, RNF-27/31/32): `GET /metrics` (CA-22) passa a expor `http_requests_total` com labels `service`, `method`, `path` (template da rota) e `status_code`, além do histograma `http_request_duration_seconds`; requisições HTTP passam a emitir log JSON com `correlationId` em `stdout`; camada de adaptadores ganha OpenTelemetry (OTLP → AWS X-Ray) e propagação W3C `traceparent` no Kafka e no outbox. |
-| 2.8 | 2026-12-07 | Grupo de Fornecimento e Produtos | Peso unitário guardado em `produtos.produto_detalhe` (migração 012 do BDSD) e `fornecimentos.oferta` na conta da movimentação. Sem mudança na API nem nos eventos. |
-| 2.7 | 2026-12-04 | Grupo de Fornecimento e Produtos | Adaptação ao `public` do grupo de BD (DR-BD-002, issue #52): nome até 150 caracteres, peso, autor e datas sem armazenamento (`null` na leitura), movimentação calculada pelas referências, categorias em `categoria_produto`, sem outbox. Resumo no início do documento. **Mudança incompatível:** a consulta deixa de devolver peso, autor e datas. |
 | 2.6 | 2026-11-29 | Grupo de Fornecimento e Produtos | Consumidores da Demanda na seção 2.2 e no diagrama (resposta de Compra e Demanda, 29/11/2026). Sem mudança de regra, API ou evento. |
+| 2.6 | 2026-11-30 | Grupo de Fornecimento e Produtos | Observabilidade AWS (`docs/GUIA-OBSERVABILIDADE-GRUPOS.md` do kit, RNF-27/31/32): `GET /metrics` (CA-22) passa a expor `http_requests_total` com labels `service`, `method`, `path` (template da rota) e `status_code`, além do histograma `http_request_duration_seconds`; requisições HTTP passam a emitir log JSON com `correlationId` em `stdout`; camada de adaptadores ganha OpenTelemetry (OTLP → AWS X-Ray) e propagação W3C `traceparent` no Kafka e no outbox. |
+| 2.7 | 2026-12-04 | Grupo de Fornecimento e Produtos | Adaptação ao `public` do grupo de BD (DR-BD-002, issue #52): nome até 150 caracteres, peso, autor e datas sem armazenamento (`null` na leitura), movimentação calculada pelas referências, categorias em `categoria_produto`, sem outbox. Resumo no início do documento. **Mudança incompatível:** a consulta deixa de devolver peso, autor e datas. |
+| 2.8 | 2026-12-07 | Grupo de Fornecimento e Produtos | Peso unitário guardado em `produtos.produto_detalhe` (migração 012 do BDSD) e `fornecimentos.oferta` na conta da movimentação. Sem mudança na API nem nos eventos. |
+| 2.9 | 2026-12-15 | Grupo de Fornecimento e Produtos | Validação de unicidade por categoria e nome normalizado em `API-04` e `API-07` (`409 PRODUTO_DUPLICADO`), tradução de exceções do PostgreSQL e mensagens amigáveis centralizadas em `app/erros.py`. |

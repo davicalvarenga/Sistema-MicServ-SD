@@ -27,7 +27,7 @@ Sem a migração 008 no banco, as rotas do fornecimentos-service que usam o banc
 
 **Carga de teste:** [`04-carga-teste-empresas.sql`](04-carga-teste-empresas.sql) copia as empresas de `usuarios.tenant` para `public.empresa` com o mesmo id, junto com os perfis (`empresa_perfil`) e um endereço principal de teste. Testada em 07/12/2026 sobre o BDSD `6532bbb`: rodou duas vezes sem duplicar, e o fornecimentos-service cadastrou uma oferta com o token de um tenant copiado. O grupo de BD adotou essa carga sem a parte do endereço, como `migrations/016_carga_empresas_identity.sql` (BDSD `ecb46be`).
 
-**Testes:** os testes de banco aplicam o `01_estrutura.sql`, o `02_carga_perfis.sql` e as `migrations/` 001 a 016 do BDSD (commit `ecb46be`) num PostgreSQL 17.6, na ordem do pipeline deles. Um banco só com o baseline confere a resposta sem as migrações.
+**Testes e evolução até 15/12/2026:** após a 016, o grupo de BD aplicou a `021_rls_public_por_servico.sql` (RLS por serviço e função `public.produto_tem_movimentacao(uuid)`, atendida no `produtos-service` pelo PR #73), `024_preservar_leitura_empresa.sql` e `026_sku_e_unicidade_produto.sql` (coluna opcional `sku` e índice único `uq_produto_nome_normalizado` por categoria, nome e unidade; no `produtos-service` validamos também categoria e nome em Python e traduzimos `UniqueViolation` para `409 PRODUTO_DUPLICADO`). Os workflows de CI/deploy rodam o `pytest` sobre `01_estrutura.sql`, `02_carga_perfis.sql` e as `migrations/` 001 a 026 do BDSD (commit `6a12674`) em PostgreSQL 17.6, além de um segundo banco apenas com o baseline.
 
 ---
 
