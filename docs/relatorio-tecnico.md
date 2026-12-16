@@ -386,7 +386,7 @@ As linhas abaixo são o registro de 11/11/2026, com os schemas próprios e o out
 
 A verificação automática no GitHub (`.github/workflows/testes.yml`, `deploy-produtos.yml` e `deploy-fornecimentos.yml`) roda as duas suítes, com PostgreSQL 17.6 de serviço e o SQL do BDSD fixado no commit `6a12674` (migrations 001 a 026), a cada mudança em `servicos/` ou `docs/banco/`. Para rodar localmente: `pip install -r requirements-dev.txt` e `python -m pytest` na pasta do serviço; os testes de integração exigem `PG_ADMIN_DSN` e `BDSD_DIR` (cópia do `zzMaverick/BDSD`).
 
-**Situação em 16/12/2026 (`9cf678c`):** a matriz de rastreabilidade (`docs/matriz/`) foi gerada de novo com a spec de Produtos v2.9 e tem 126 linhas, todas aprovadas: 80 testes no Produtos e 130 no Fornecimentos, rodados em 16/12, e as execuções na AWS de 14/12 (`18/18` e `20/20` no E2E em `https://portal-b2b.printf-pedro.com.br` e `6/6` no Mercado F-27). A validação de unicidade por categoria e nome (`409 PRODUTO_DUPLICADO`) e o catálogo de erros amigáveis (`app/erros.py`) passaram no CI e foram implantados na AWS.
+**Situação em 16/12/2026 (`9cf678c`):** a matriz de rastreabilidade (`docs/matriz/`) foi gerada de novo com a spec de Produtos v2.9 e tem 126 linhas, todas aprovadas: 80 testes no Produtos e 130 no Fornecimentos, rodados em 16/12, e as execuções na AWS, também de 16/12 (`18/18` e `20/20` no E2E em `https://portal-b2b.printf-pedro.com.br` e `6/6` no Mercado F-27). A validação de unicidade por categoria e nome (`409 PRODUTO_DUPLICADO`) e o catálogo de erros amigáveis (`app/erros.py`) passaram no CI e foram implantados na AWS.
 
 | Critério | Teste que o cobre | Resultado |
 |---|---|---|

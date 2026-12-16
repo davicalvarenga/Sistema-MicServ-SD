@@ -1,0 +1,44 @@
+# teste_e2e_aws.py contra https://portal-b2b.printf-pedro.com.br em 16/12/2026 (~18:50 UTC), main c722ef5
+# contas: vendedor@b2b.com (SUPPLIER) e comprador@b2b.com (BUYER); senhas lidas do ambiente, não registradas
+OK    JWKS /.well-known/jwks.json responde 200 com chaves | status=200, keys=1
+OK    GET /api/v1/produtos sem token -> 401 TOKEN_AUSENTE (RFC 7807) | status=401, codigo=TOKEN_AUSENTE
+OK    GET /api/v1/fornecimentos sem token -> 401 TOKEN_AUSENTE | status=401, codigo=TOKEN_AUSENTE
+OK    Token pré switch-context recusado (403 CONTEXTO_NAO_SELECIONADO) | status=403, codigo=CONTEXTO_NAO_SELECIONADO
+OK    Login + switch-context SUPPLIER (vendedor@b2b.com) | tenant=01a252e8-916d-744b-b6bf-d228c4f2a53e
+OK    Login + switch-context BUYER (comprador@b2b.com) | tenant=01a252e8-941f-778c-a344-2ad17f8dd09e
+OK    GET /api/v1/produtos como SUPPLIER -> 200 | status=200, total=35
+OK    GET /api/v1/produtos como BUYER -> 200 | status=200, total=35
+OK    POST /api/v1/produtos -> 201 e ecoa X-Correlation-Id | status=201, produto_id=69b597c0-f979-4e57-a041-8cb808f00b8a
+OK    GET /api/v1/produtos/{id} como BUYER -> 200 (peso 12.35, sem movimentação) | status=200
+OK    PUT /api/v1/produtos/{id} por BUYER sem movimentação -> 200 | status=200
+OK    DELETE /api/v1/produtos/{id} sem movimentação -> 204 | create=201, delete=204
+OK    POST /api/v1/fornecimentos -> 201 | status=201 em 0.1s
+OK    POST /api/v1/fornecimentos quantidade decimal (1.5) -> 422 DADOS_INVALIDOS | status=422
+OK    GET /api/v1/fornecimentos?produto_id=... como BUYER -> 200 e total == 1 | status=200, total=1
+OK    PATCH /api/v1/fornecimentos/{id} (preco=12, repor=10) -> 200 e disponível=60 | status=200
+OK    Produto com oferta: com_movimentacao=True e PUT/DELETE -> 409 PRODUTO_COM_MOVIMENTACAO | put=409, del=409
+OK    Encerramento (RN-18): disponível=0, BUYER vê total=0, SUPPLIER vê total=1 | enc=200
+RESUMO: 18/18 OK, 0 FALHA(S)
+
+# segunda execução, com transportador@b2b.com (CARRIER)
+OK    JWKS /.well-known/jwks.json responde 200 com chaves | status=200, keys=1
+OK    GET /api/v1/produtos sem token -> 401 TOKEN_AUSENTE (RFC 7807) | status=401, codigo=TOKEN_AUSENTE
+OK    GET /api/v1/fornecimentos sem token -> 401 TOKEN_AUSENTE | status=401, codigo=TOKEN_AUSENTE
+OK    Token pré switch-context recusado (403 CONTEXTO_NAO_SELECIONADO) | status=403, codigo=CONTEXTO_NAO_SELECIONADO
+OK    Login + switch-context SUPPLIER (vendedor@b2b.com) | tenant=01a252e8-916d-744b-b6bf-d228c4f2a53e
+OK    Login + switch-context BUYER (comprador@b2b.com) | tenant=01a252e8-941f-778c-a344-2ad17f8dd09e
+OK    Login + switch-context CARRIER (transportador@b2b.com) | tenant=01a252e8-96bc-7a41-af46-0a68654a42ab
+OK    GET /api/v1/produtos como SUPPLIER -> 200 | status=200, total=36
+OK    GET /api/v1/produtos como BUYER -> 200 | status=200, total=36
+OK    POST /api/v1/produtos -> 201 e ecoa X-Correlation-Id | status=201, produto_id=7a4108d2-59de-4c1d-b991-1237eb7af0be
+OK    GET /api/v1/produtos/{id} como BUYER -> 200 (peso 12.35, sem movimentação) | status=200
+OK    PUT /api/v1/produtos/{id} por BUYER sem movimentação -> 200 | status=200
+OK    DELETE /api/v1/produtos/{id} sem movimentação -> 204 | create=201, delete=204
+OK    POST /api/v1/fornecimentos -> 201 | status=201 em 0.1s
+OK    POST /api/v1/fornecimentos quantidade decimal (1.5) -> 422 DADOS_INVALIDOS | status=422
+OK    GET /api/v1/fornecimentos?produto_id=... como BUYER -> 200 e total == 1 | status=200, total=1
+OK    CARRIER: /fornecimentos -> 403 PERFIL_NAO_PERMITIDO e /produtos -> 200 | forn=403, prod=200
+OK    PATCH /api/v1/fornecimentos/{id} (preco=12, repor=10) -> 200 e disponível=60 | status=200
+OK    Produto com oferta: com_movimentacao=True e PUT/DELETE -> 409 PRODUTO_COM_MOVIMENTACAO | put=409, del=409
+OK    Encerramento (RN-18): disponível=0, BUYER vê total=0, SUPPLIER vê total=1 | enc=200
+RESUMO: 20/20 OK, 0 FALHA(S)
