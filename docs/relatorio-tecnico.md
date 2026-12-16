@@ -3,8 +3,8 @@
 **Grupo:** Fornecimento e Produtos
 **Sistema:** Portal B2B Distribuído (disciplina de Sistemas Distribuídos)
 **Integrantes:** Daniel Carvalho Coutinho, Davi Coelho de Alvarenga, Gabriel Vicentte dos Santos Ferreira, Rafael de Castro Noleto
-**Versão:** 0.24
-**Data:** 15/12/2026
+**Versão:** 0.25
+**Data:** 16/12/2026
 
 > **Mudança de 04/12/2026:** os dois serviços passaram a usar as tabelas do schema `public` do grupo de Banco de Dados (repositório `zzMaverick/BDSD`). Onde este relatório fala dos schemas `produtos` e `fornecimentos`, das tabelas `reserva`, `produto_referencia` e `outbox` ou de quantidades decimais, vale a ADR-026, que descreve o modelo atual e o que mudou.
 
@@ -386,7 +386,7 @@ As linhas abaixo são o registro de 11/11/2026, com os schemas próprios e o out
 
 A verificação automática no GitHub (`.github/workflows/testes.yml`, `deploy-produtos.yml` e `deploy-fornecimentos.yml`) roda as duas suítes, com PostgreSQL 17.6 de serviço e o SQL do BDSD fixado no commit `6a12674` (migrations 001 a 026), a cada mudança em `servicos/` ou `docs/banco/`. Para rodar localmente: `pip install -r requirements-dev.txt` e `python -m pytest` na pasta do serviço; os testes de integração exigem `PG_ADMIN_DSN` e `BDSD_DIR` (cópia do `zzMaverick/BDSD`).
 
-**Situação em 15/12/2026 (`6efcd5a`):** além das execuções de `14/12` registradas na matriz de rastreabilidade (`docs/matriz/`: 78 testes no Produtos, 130 no Fornecimentos, `18/18` e `20/20` no E2E em `https://portal-b2b.printf-pedro.com.br` e `6/6` no Mercado F-27), a validação de unicidade por categoria e nome (`409 PRODUTO_DUPLICADO`) e o catálogo de erros amigáveis (`app/erros.py`) passaram no CI e foram implantados na AWS.
+**Situação em 16/12/2026 (`9cf678c`):** a matriz de rastreabilidade (`docs/matriz/`) foi gerada de novo com a spec de Produtos v2.9 e tem 126 linhas, todas aprovadas: 80 testes no Produtos e 130 no Fornecimentos, rodados em 16/12, e as execuções na AWS de 14/12 (`18/18` e `20/20` no E2E em `https://portal-b2b.printf-pedro.com.br` e `6/6` no Mercado F-27). A validação de unicidade por categoria e nome (`409 PRODUTO_DUPLICADO`) e o catálogo de erros amigáveis (`app/erros.py`) passaram no CI e foram implantados na AWS.
 
 | Critério | Teste que o cobre | Resultado |
 |---|---|---|
@@ -783,6 +783,7 @@ Formato de cada decisão, baseado em Michael Nygard, *Documenting Architecture D
 | 0.22 | 08/12/2026 | Seção 11 com os resultados de 07/12/2026 sobre o banco do grupo de BD |
 | 0.23 | 09/12/2026 | Seção 13: consumo de `empresa_cadastrada` grava a empresa em `public.empresa` (contorno e limitações) e o consumidor Kafka não para mais quando uma publicação falha |
 | 0.24 | 15/12/2026 | Alinhamento final: compatibilidade com RLS (`021`, PR #73), matriz de rastreabilidade (`docs/matriz/`, PR #76), trava `(categoria, nome)` com `409 PRODUTO_DUPLICADO` alinhada à `026` do BDSD, tratamento amigável de erros em `app/erros.py`, workflows no BDSD `6a12674` e referências atualizadas dos repositórios parceiros |
+| 0.25 | 16/12/2026 | Reprodução simulada com Docker Compose (`simulacao/`, seção 10) e matriz de rastreabilidade gerada de novo com a spec de Produtos v2.9 (126 linhas aprovadas) |
 | 0.4 | 10/11/2026 | ADR-012 passa a RS256 com JWKS, conforme o grupo de Autenticação (issues #2 e #13). Seção 7 atualizada |
 | 0.3 | 26/10/2026 | Ligação com o Contrato de Eventos e com a proposta de DDL testada. Verificação do ADR-006 por teste de concorrência |
 | 0.2 | 26/10/2026 | Incorporação do kit de infraestrutura: stack, portas, schemas, tópicos, chaves, envelope, padrão de API e segurança. Nova seção 3.4 com a análise do kit (11 pontos, um verificado por teste). ADR-002, 003, 007, 008, 009, 011, 012, 015, 017 e 019 passam a Aceita. Novos ADR-020, 021 e 022 |

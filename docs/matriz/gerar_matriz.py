@@ -96,6 +96,10 @@ EXTRAS = {
          "Integração (PostgreSQL)",
          "Fluxo completo no banco do BDSD, 409 para produto com oferta, função produto_tem_movimentacao (021)",
          "Permissão negada em fornecimento após a migração 021 do BDSD: corrigido no PR #73 e validado"),
+        ("RF-01 / RF-08", "Cadastrar e alterar produto sem duplicar na categoria (spec v2.9)",
+         "test_conformidade::test_produto_duplicado*", "Aceitação",
+         "409 PRODUTO_DUPLICADO para o mesmo nome normalizado na mesma categoria, no POST e no PUT, sem publicar "
+         "evento; em outra categoria, 201", "Produto duplicado respondia 500: corrigido e validado na AWS"),
     ],
     "fornecimentos": [
         ("RF-08", "Autenticar e autorizar requisições", "test_chaves_jwks", "Unitário",
@@ -141,7 +145,11 @@ def main():
     ap.add_argument("--junit-fornecimentos", required=True, type=Path)
     ap.add_argument("--commit", required=True)
     ap.add_argument("--data", required=True)
+    # O E2E na AWS pode ter rodado em outro dia ou commit; sem estes, vale --commit e --data.
+    ap.add_argument("--commit-aws")
+    ap.add_argument("--data-aws")
     a = ap.parse_args()
+    commit_aws, data_aws = a.commit_aws or a.commit, a.data_aws or a.data
     junits = {"produtos": a.junit_produtos, "fornecimentos": a.junit_fornecimentos}
 
     linhas = []
@@ -177,8 +185,8 @@ def main():
                            tipo, esperado, txt, st, evid, defeito])
     for l in AWS:
         l = list(l)
-        l[8] = l[8].format(data=a.data, commit=a.commit)
-        l[6] = f"{l[6]} em {a.data} no commit {a.commit}"
+        l[8] = l[8].format(data=data_aws, commit=commit_aws)
+        l[6] = f"{l[6]} em {data_aws} no commit {commit_aws}"
         linhas.append(l)
 
     with SAIDA.open("w", encoding="utf-8", newline="") as f:
