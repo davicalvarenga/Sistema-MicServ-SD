@@ -112,7 +112,7 @@ def executar() -> int:
 
     corr = "fumaca-" + uuid.uuid4().hex[:8]
     s, produto, h = http("POST", P1 + "/api/v1/produtos", {
-        "nome": "Leite integral", "categoria": "LATICINIOS", "unidade": "CX", "tipo_transporte": "REFRIGERADO",
+        "nome": f"Leite integral {corr[-8:]}", "categoria": "LATICINIOS", "unidade": "CX", "tipo_transporte": "REFRIGERADO",
         "peso_unitario_kg": 12.35}, token(), {"X-Correlation-Id": corr})
     verificar("cadastro de produto na instância app1 (201, mesmo X-Correlation-Id)", s == 201 and h.get("x-correlation-id") == corr)
     if s != 201:
@@ -123,7 +123,7 @@ def executar() -> int:
     verificar("consulta do produto na instância app2 (campos de auditoria null, ESP-PRD)", http("GET", f"{P2}/api/v1/produtos/{pid}", tok=token("BUYER"))[1] == {**produto, **nulos})
     grupo = token("SUPPLIER", None, view_mode="MACRO_GROUP", allowed_tenants=[EMP1, EMP2])
     s_lista = http("GET", P2 + "/api/v1/produtos", tok=grupo)[0]
-    s, c, _ = http("POST", P1 + "/api/v1/produtos", {"nome": "Outro", "categoria": "OUTROS", "unidade": "UN",
+    s, c, _ = http("POST", P1 + "/api/v1/produtos", {"nome": f"Outro {corr[-8:]}", "categoria": "OUTROS", "unidade": "UN",
                                                     "tipo_transporte": "CARGA_SECA"}, grupo)
     verificar("token de grupo econômico: consulta 200 e cadastro 403 CONTEXTO_DE_GRUPO_NAO_PERMITIDO",
               s_lista == 200 and s == 403 and c["codigo"] == "CONTEXTO_DE_GRUPO_NAO_PERMITIDO")

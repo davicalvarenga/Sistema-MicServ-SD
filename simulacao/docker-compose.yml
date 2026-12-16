@@ -1,0 +1,148 @@
+# Simulação local de Produtos e Fornecimentos, sem AWS e sem o kit.
+# Sobe PostgreSQL com o banco do grupo de BD, Redpanda (Kafka), um servidor de chaves (JWKS) no lugar do
+# Identity e duas instâncias de cada serviço. O passo a passo está em README.md, nesta pasta.
+#
+# Senhas só desta simulação. Não são usadas em nenhum ambiente real.
+
+x-servico: &servico
+  restart: unless-stopped
+  depends_on:
+    postgres: { condition: service_healthy }
+    topicos: { condition: service_completed_successfully }
+    jwks: { condition: service_started }
+  environment: &ambiente
+    DB_HOST: postgres
+    DB_PORT: "5432"
+    DB_NAME: portal_b2b
+    DB_PASSWORD: simulacao
+    KAFKA_BOOTSTRAP_SERVERS: redpanda:9092
+    AUTH_JWKS_URL: http://jwks:8000/.well-known/jwks.json
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: simulacao
+      POSTGRES_DB: portal_b2b
+      SVC_SENHA: simulacao
+    volumes:
+      - ./banco/init:/docker-entrypoint-initdb.d:ro
+      - ./banco/bdsd:/bdsd:ro
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "localhost", "-U", "postgres", "-d", "portal_b2b"]
+      interval: 3s
+      retries: 60
+
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.2.7
+    command: >
+      redpanda start --mode dev-container --smp 1 --overprovisioned
+      --kafka-addr PLAINTEXT://0.0.0.0:9092 --advertise-kafka-addr PLAINTEXT://redpanda:9092
+    healthcheck:
+      test: ["CMD", "rpk", "cluster", "health", "--exit-when-healthy"]
+      interval: 3s
+      retries: 60
+
+  # Tópicos que os serviços publicam e consomem (os mesmos do init_topics.sh do kit)
+  topicos:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.2.7
+    depends_on:
+      redpanda: { condition: service_healthy }
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - >
+        rpk topic create -X brokers=redpanda:9092 -p 3
+        produto_cadastrado produto_atualizado produto_excluido fornecimento_criado fornecimento_atualizado
+        estoque_atualizado reserva_estoque_recusada pedido_criado pedido_atualizado empresa_cadastrada
+        produtos.dlt fornecimentos.dlt || true;
+        rpk topic list -X brokers=redpanda:9092
+
+  # Par de chaves RS256 de teste: o "Identity" da simulação. A chave privada fica só no volume.
+  chaves:
+    build: ../servicos/produtos-service
+    user: "0"
+    volumes:
+      - chaves:/chaves
+      - ../servicos/integracao-kit/teste_fumaca.py:/script/teste_fumaca.py:ro
+    entrypoint: ["/bin/sh", "-c", "test -f /chaves/privada.pem || python /script/teste_fumaca.py gerar-chaves /chaves"]
+
+  jwks:
+    image: python:3.12-slim
+    depends_on:
+      chaves: { condition: service_completed_successfully }
+    working_dir: /chaves
+    volumes: ["chaves:/chaves:ro"]
+    command: ["python", "-m", "http.server", "8000"]
+    ports: ["8000:8000"]
+
+  produtos-1:
+    <<: *servico
+    build: ../servicos/produtos-service
+    environment: { <<: *ambiente, DB_USER: svc_produtos, PORT: "8102" }
+    ports: ["8102:8102"]
+
+  produtos-2:
+    <<: *servico
+    build: ../servicos/produtos-service
+    environment: { <<: *ambiente, DB_USER: svc_produtos, PORT: "8102" }
+
+  fornecimentos-1:
+    <<: *servico
+    build: ../servicos/fornecimentos-service
+    environment: { <<: *ambiente, DB_USER: svc_fornecimentos, PORT: "8103" }
+    ports: ["8103:8103"]
+
+  fornecimentos-2:
+    <<: *servico
+    build: ../servicos/fornecimentos-service
+    environment: { <<: *ambiente, DB_USER: svc_fornecimentos, PORT: "8103" }
+
+  # Teste de ponta a ponta: docker compose run --rm fumaca
+  fumaca:
+    build: ../servicos/produtos-service
+    profiles: ["teste"]
+    depends_on: [produtos-1, produtos-2, fornecimentos-1, fornecimentos-2]
+    volumes:
+      - chaves:/chaves:ro
+      - ../servicos/integracao-kit/teste_fumaca.py:/script/teste_fumaca.py:ro
+    environment:
+      FUMACA_PRODUTOS: http://produtos-1:8102,http://produtos-2:8102
+      FUMACA_FORNECIMENTOS: http://fornecimentos-1:8103,http://fornecimentos-2:8103
+      FUMACA_BROKER: redpanda:9092
+      # O teste grava as empresas em public.empresa, papel do Identity no ambiente real
+      DB_HOST: postgres
+      DB_USER: postgres
+      DB_PASSWORD: simulacao
+    entrypoint: ["python", "/script/teste_fumaca.py", "executar", "/chaves"]
+
+  # Token para testar as APIs à mão: docker compose run --rm token [ESCOPO] [EMPRESA]
+  token:
+    build: ../servicos/produtos-service
+    profiles: ["teste"]
+    volumes:
+      - chaves:/chaves:ro
+      - ./gerar_token.py:/script/gerar_token.py:ro
+    entrypoint: ["python", "/script/gerar_token.py"]
+
+  # Cadastra a empresa do token em public.empresa, papel do Identity no ambiente real:
+  # docker compose run --rm empresa [EMPRESA]
+  empresa:
+    image: postgres:17
+    profiles: ["teste"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment: { PGPASSWORD: simulacao }
+    entrypoint:
+      - /bin/bash
+      - -c
+      - >
+        E=$${1:-11111111-1111-4111-8111-111111111111};
+        psql -h postgres -U postgres -d portal_b2b -v ON_ERROR_STOP=1 -c
+        "INSERT INTO public.empresa (id, razao_social, cnpj, email, senha_hash)
+         VALUES ('$$E', 'Empresa da simulação', substr(replace('$$E', '-', ''), 1, 14), '$$E@simulacao.local', 'x')
+         ON CONFLICT (id) DO NOTHING" && echo "empresa $$E cadastrada"
+      - empresa
+
+volumes:
+  chaves:

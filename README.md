@@ -87,6 +87,10 @@ Issues ainda abertas no repositório:
 | Linguagem e framework | Python 3.12 com FastAPI | Adotado na implementação |
 | Autenticação | JWT RS256 validado com as chaves públicas (JWKS) do serviço de Autenticação | Definido pelo grupo de Autenticação |
 
+## Reprodução simulada (sem AWS)
+
+A pasta [`simulacao/`](simulacao/README.md) sobe, com um único `docker compose up`, o banco do grupo de BD (SQL incluído), o Kafka (Redpanda), um JWKS de teste no lugar do Identity e duas instâncias de cada serviço. Um teste de ponta a ponta (`docker compose run --rm fumaca`) confere as APIs, os eventos e a reserva de estoque. O passo a passo para testar à mão também está lá.
+
 ## Como executar
 
 O ambiente local vem do [kit de integração](https://github.com/Printf-PedroCardoso/portal-b2b-kit-infra). É preciso ter Docker e Docker Compose instalados.
@@ -117,6 +121,7 @@ Para rodar os nossos serviços e os testes, veja [`servicos/README.md`](servicos
 │   ├── testes.yml
 │   ├── deploy-produtos.yml
 │   └── deploy-fornecimentos.yml
+├── simulacao/            (reprodução local com Docker Compose)
 ├── servicos/
 │   ├── produtos-service/
 │   ├── fornecimentos-service/

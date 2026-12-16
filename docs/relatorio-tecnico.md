@@ -337,6 +337,8 @@ Até a aprovação do grupo de Banco de Dados, os serviços usam a proposta de D
 
 Os serviços rodam dentro do kit, com duas instâncias de cada um, por um arquivo de override do Docker Compose que não altera nenhum arquivo do kit: [`servicos/integracao-kit/`](../servicos/integracao-kit/README.md). O README dessa pasta tem o passo a passo (variáveis no `.env`, banco com a proposta de DDL, tópicos, servidor JWKS de teste, subida das quatro instâncias e teste de fumaça) e foi seguido do início ao fim em 11/11/2026 e, com a versão 2.0, de novo em 16/11/2026.
 
+Para reproduzir sem a AWS e sem o kit, a pasta [`simulacao/`](../simulacao/README.md) sobe PostgreSQL com os scripts do grupo de BD (commit `6a12674`, migrations 001 a 026), Redpanda, um servidor JWKS de teste no lugar do Identity e duas instâncias de cada serviço. Optamos por copiar os scripts do BD para dentro da pasta para que a reprodução não dependa de outros repositórios. Em 16/12/2026, a simulação subiu do zero e o teste de fumaça passou em todas as verificações, em três rodadas seguidas no mesmo banco.
+
 Variáveis de ambiente lidas por `servidor.py`:
 
 | Variável | Padrão | Uso |
